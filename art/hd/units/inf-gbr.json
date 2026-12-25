@@ -1,0 +1,15 @@
+{
+  "units": [
+    643,
+    645,
+    647
+  ],
+  "poses": [
+    "marching: long stride, near (right) leg forward, far (left) leg back",
+    "marching: passing, standing on the near (right) leg, far (left) leg swinging through",
+    "marching: long stride, far (left) leg forward, near (right) leg back",
+    "marching: short stride, near (right) leg forward with the foot flat, knee bent, far (left) leg trailing",
+    "firing standing, rifle aimed to the right",
+    "firing prone, rifle aimed to the right"
+  ]
+}

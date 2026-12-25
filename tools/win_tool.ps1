@@ -4,7 +4,6 @@
 #   tools\win build --rom tr            = tools/build.sh --rom tr
 #   tools\win run --rom tr              = tools/run.sh --rom tr
 #   tools\win recompiler_update sync    = tools/recompiler_update.sh sync
-#   tools\win release_windows           = tools/release_windows.sh
 #   tools\win bash                      an interactive Git Bash with the MSVC environment
 #
 # tools\win.cmd calls this file with "-ExecutionPolicy Bypass", so no policy has to be changed.

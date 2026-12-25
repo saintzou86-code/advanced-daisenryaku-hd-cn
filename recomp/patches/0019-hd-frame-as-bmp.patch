@@ -1,0 +1,20 @@
+diff --git a/runner/main.c b/runner/main.c
+index 80d5d20..85c8fea 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -1669,6 +1669,15 @@ int runner_write_screenshot_file(const char *path)
+ {
+     char full_path[512];
+     const char *resolved = resolve_runner_path(path, full_path, sizeof(full_path));
++    size_t len = strlen(resolved);
++    if (len > 4 && !strcmp(resolved + len - 4, ".bmp") && s_hd_on && g_hd_frame_w > 0) {
++        /* The HD frame alone, as it lies in memory: fast enough for picture sequences. */
++        SDL_Surface *hd = SDL_CreateRGBSurfaceWithFormatFrom(g_hd_frame, g_hd_frame_w, g_hd_frame_h, 32,
++            GENESIS_HD_STRIDE * 4, SDL_PIXELFORMAT_XRGB8888);
++        int written = hd && SDL_SaveBMP(hd, resolved) == 0;
++        SDL_FreeSurface(hd);
++        return written;
++    }
+     int ok = png_write_argb(resolved, s_framebuf,
+                             s_screen_width, s_screen_height,
+                             MAX_SCREEN_WIDTH) == 0;

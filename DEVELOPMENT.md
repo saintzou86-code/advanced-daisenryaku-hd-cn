@@ -12,7 +12,7 @@ evidence is turned into native functions with `tools/fold.sh`. In play nothing i
 any more (`docs/notes/recompiler-runs.md`).
 
 The translation is not a text patch on top: `tools/translate_rom.py` builds a translated ROM
-(variant `tr`) from the Japanese one, with the five languages and the routines that switch them
+(variant `tr`) from the Japanese one, with the six languages and the routines that switch them
 (`docs/notes/translation-rom.md`). Game-specific additions (zoomed map, 16:9 frame, menu rows,
 recording) are C hooks in `recomp/game/`; changes to the framework are a patch stack in
 `recomp/patches/`. Players get a BPS patch with the release and supply their own ROM
@@ -20,12 +20,13 @@ recording) are C hooks in `recomp/game/`; changes to the framework are a patch s
 
 ## Requirements
 
-- macOS on Apple silicon (the full toolchain), or Windows x64 with MSVC and Git Bash (builds and
-  runs, but the translated ROM and the HD pack are made on the Mac: `docs/notes/windows.md`).
-- cmake, ninja, SDL2, Python 3 and `uv` (Mac: `brew install cmake ninja sdl2 uv`).
+- macOS on Apple silicon, or Windows x64 with MSVC (`docs/notes/windows.md`; one command builds everything:
+  `tools\build.ps1`).
+- cmake, ninja, SDL2, Python 3.11+ with Pillow and NumPy, and `uv` (Mac: `brew install cmake ninja sdl2 uv`).
 - The Japanese ROM (Rev A, CRC32 `E0D5E18A`) – never commit it.
 - [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp) cloned recursively as the
-  sibling folder `../segagenesisrecomp`; the pinned commit is `recomp/RECOMPILER_COMMIT`.
+  sibling folder `../segagenesisrecomp`; the pinned commit is `recomp/RECOMPILER_COMMIT`. `tools\build.ps1` fetches
+  and patches it by itself when it is missing.
 
 ## Build and run
 
@@ -38,7 +39,7 @@ tools/run.sh --rom tr
 
 Variants: `jp` (original), `en` (the Nebelwurfer English patch), `tr` (this translation; all
 development happens here). Release packages: `tools/release.sh` (Mac app),
-`tools/release_windows.sh` (Windows folder). All tools: `tools/README.md`.
+`tools/package.ps1` (Windows folder and zip). All tools: `tools/README.md`.
 
 ## Where things are
 
@@ -59,8 +60,8 @@ development happens here). Release packages: `tools/release.sh` (Mac app),
   `docs/notes/`, with its evidence; unproven things are marked **Hypothesis**.
 - The game can be driven headless through its debug server (`tools/drive.py`): routes to every
   screen, screenshots, RAM dumps (`docs/notes/work-environment.md`).
-- Translations: `translation/glossary.md` is binding; German, French and Spanish are keyed to
-  the English entries (`translation/glossary-<code>.md`).
+- Translations: `translation/glossary.md` is binding; German, French, Spanish and Chinese are keyed to
+  the English entries (`translation/glossary-<code>.md`, `docs/notes/translation-rom.md`).
 
 ### With an AI coding agent
 

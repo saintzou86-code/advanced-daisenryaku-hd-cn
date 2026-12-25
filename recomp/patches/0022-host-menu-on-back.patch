@@ -1,0 +1,95 @@
+From 7045e8d91a139f4af3192c53af70a7ffb5049eb5 Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:29:43 -0800
+Subject: [PATCH] Host menu: Back opens it, no turbo and no trigger
+ fast-forward beside it
+
+---
+ runner/gamepad.c   | 5 +++++
+ runner/gamepad.h   | 3 +++
+ runner/host_menu.h | 4 ++--
+ runner/main.c      | 9 ++++-----
+ 4 files changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/runner/gamepad.c b/runner/gamepad.c
+index b4b5590..6608106 100644
+--- a/runner/gamepad.c
++++ b/runner/gamepad.c
+@@ -142,6 +142,11 @@ static int bind_held(SDL_GameController *c, const GamepadBind *bind, int deadzon
+     return 0;
+ }
+ 
++int gamepad_bind_held(const GamepadBind *bind, int pct)
++{
++    return bind_held(s_pad[0], bind, pct * 32767 / 100);
++}
++
+ uint16_t gamepad_player_mask(int player)
+ {
+     if (player < 0 || player >= INPUT_MAX_PLAYERS) return 0;
+diff --git a/runner/gamepad.h b/runner/gamepad.h
+index f9c23e8..b824725 100644
+--- a/runner/gamepad.h
++++ b/runner/gamepad.h
+@@ -46,6 +46,9 @@ void gamepad_handle_event(const SDL_Event *ev);
+ uint16_t gamepad_player_mask(int player);
+ int gamepad_player_connected(int player);
+ 
++/* Is this button or axis direction of player 1's pad held? pct: how far an axis has to go. */
++struct GamepadBind;
++int     gamepad_bind_held(const struct GamepadBind *bind, int pct);
+ int     gamepad_turbo_held(void);
+ /* Player 1's right trigger, 0 (released) .. 32767 (fully pressed); 0 without a pad.
+  * Drives the analog fast-forward in main.c. */
+diff --git a/runner/host_menu.h b/runner/host_menu.h
+index ba65e5f..056acf1 100644
+--- a/runner/host_menu.h
++++ b/runner/host_menu.h
+@@ -1,8 +1,8 @@
+ /*
+  * host_menu.h - a menu supplied by the game, shown by the main loop between two guest frames.
+  *
+- * With g_host_menu set, Escape (or Back + X on a pad) calls it instead of ending the program, and
+- * the runner's own state keys (F1-F9, F7, LB/RB), F10 and Tab are left to the game.
++ * With g_host_menu set, Escape (or Back on a pad) calls it instead of ending the program, and the
++ * runner's own state keys (F1-F9, F7, LB/RB), F10, Tab and the pad's right trigger are left to the game.
+  */
+ #ifndef GENESIS_HOST_MENU_H
+ #define GENESIS_HOST_MENU_H
+diff --git a/runner/main.c b/runner/main.c
+index 117e5a6..78c46a6 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -3770,9 +3770,8 @@ session_begin:;
+             else if ((pad & menu) == menu && (prev_overlay_pad & menu) != menu)
+                 overlay_request = 2;
+             if (g_host_menu) {
+-                uint32_t open = GP_OVERLAY_BACK | GP_OVERLAY_X;
+-                if (overlay_request == 2) overlay_request = 0;
+-                if ((pad & open) == open && (prev_overlay_pad & open) != open) g_host_menu_request = HOST_MENU_OPEN;
++                if (overlay_request == 2 || (pad & GP_OVERLAY_BACK)) overlay_request = 0;
++                if (pad & ~prev_overlay_pad & GP_OVERLAY_BACK) g_host_menu_request = HOST_MENU_OPEN;
+             }
+             prev_overlay_pad = pad;
+         }
+@@ -3830,7 +3829,7 @@ session_begin:;
+         /* Tab OR controller Back = hold for turbo */
+         { const Uint8 *ks = SDL_GetKeyboardState(NULL);
+           int held = !input_gameplay_blocked() &&
+-                     ((!g_host_menu && ks[SDL_SCANCODE_TAB]) || gamepad_turbo_held());
++                     !g_host_menu && (ks[SDL_SCANCODE_TAB] || gamepad_turbo_held());
+           turbo = held ? 1 : (start_turbo ? 1 : 0);
+           if (runtime_measure_frames) turbo = 0;
+ #if GENESIS_HAS_RECOMP_NET
+@@ -3841,7 +3840,7 @@ session_begin:;
+            * low speeds. Every guest frame still runs; only every n-th frame
+            * is presented, so the pacer keeps the display rate and the guest
+            * runs n times as fast. Audio mutes like turbo while active. */
+-          { int rt = gamepad_right_trigger();
++          { int rt = g_host_menu ? 0 : gamepad_right_trigger();
+             double x = rt <= 2000 ? 0.0 : (double)(rt - 2000) / 30767.0;
+             if (x > 1.0) x = 1.0;
+             ff_speed = 1.0 + (ff_max - 1.0) * x * x;
+-- 
+2.56.1.windows.2
+

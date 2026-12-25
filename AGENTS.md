@@ -8,7 +8,7 @@ agents read `AGENTS.md` directly). How to build and where things are: `DEVELOPME
 
 ## Workflow
 - Read `docs/status.md` at the start of every session; update it at the end.
-- Next steps and open questions are GitHub issues (`gh issue list`); close or add them as work
+- Next steps and open questions are GitHub issues of this fork (`gh issue list`); close or add them as work
   is done or found.
 - One commit per change with a clear message. Contributions as pull requests.
 - Implement recurring tasks as scripts in `tools/`, usable without AI, documented in `tools/README.md`.
@@ -38,7 +38,9 @@ agents read `AGENTS.md` directly). How to build and where things are: `DEVELOPME
 - Target language: English.
 - `translation/glossary.md` is binding; add new terms there first.
 - The original Japanese text is kept next to the translation.
-- Further languages (German `de`, French `fr`, Spanish `es`): `translation/<code>/*.toml`, translated from the English and keyed
+- Chinese is translated from the Japanese and is our own work: take nothing from other fan translations, neither texts nor glyphs
+  nor files made from them.
+- Further languages (German `de`, French `fr`, Spanish `es`, Simplified Chinese `zh`): `translation/<code>/*.toml`, the first three translated from the English, keyed
   to the entries of `translation/script`; glossary `translation/glossary-<code>.md`.
 
 ## Never

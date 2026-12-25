@@ -135,7 +135,7 @@ static unsigned read_pads(int *l3)
 /* Called every V-int (ad_spec.c). */
 void ad_record_vint(void)
 {
-    static int init, l3_down, pending;
+    static int init, l3_down, pending, by_pad;
     int l3;
     unsigned pad = read_pads(&l3);
     if (!init) {
@@ -143,13 +143,14 @@ void ad_record_vint(void)
         init = 1;
         atexit(rec_stop);
         pending = e && atoi(e) > 0;
+        by_pad = e != NULL;                  /* without AD_REC the stick is a key of the menu's */
     }
     if (pending && g_hd_frame_w >= 1280 && !(g_hd_frame_w & 1) && g_hd_frame_h == REC_H) {
         pending = 0;                         /* AD_REC: start with the first HD frame */
         s_rec_w = g_hd_frame_w;
         rec_start();
     }
-    if (l3 && !l3_down) {
+    if (by_pad && l3 && !l3_down) {
         if (s_video) rec_stop();
         else if (g_hd_frame_w >= 1280 && !(g_hd_frame_w & 1) && g_hd_frame_h == REC_H) {
             s_rec_w = g_hd_frame_w;      /* 1280, or wider with side margins (GENESIS_HD_MARGIN) */

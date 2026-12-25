@@ -15,11 +15,13 @@
  * are mirrored to the other side of the screen when they would cover the cursor's hex.
  * Presentation only – nothing the game reads changes, the 1x frame is untouched.
  *
- * F9 (or System menu → System → "HD map") toggles; the choice is kept in ad-port.ini
- * (hd_map = on|off, on by default); AD_MAP_ZOOM=0|1 overrides it for one launch. Active only while the hex map is on screen
+ * F9 steps through near, far and the game's own map (System menu → System → "HD map": on/off);
+ * kept in ad-port.ini (hd_map = on|off, hd_zoom = near|far); AD_MAP_ZOOM=0|1 overrides it for one launch. Active only while the hex map is on screen
  * (hex stagger in plane B's hscroll, see on_map_screen and map.md).
  */
 #include "genesis_vdp.h"
+#include "ad_hd.h"
+#include "ad_menu.h"
 
 #include <SDL2/SDL.h>
 #include <stdint.h>
@@ -58,24 +60,35 @@ extern uint8_t g_ram[0x010000];
 #define VP_Y 8
 #define VP_W 320
 #define VP_H 160
-#define ZH (VP_H * 2)
+#define ZHMAX (VP_H * 2)
 /* Width of the area: the viewport plus the HD frame's side margins (framework patch 0010,
  * GENESIS_HD_MARGIN; 39 px each side = 16:9), 2 map pixels per screen pixel. */
 #define ZWMAX ((VP_W + 2 * GVDP_HD_MAX_MARGIN) * 2)
 static int s_margin;           /* side margin in screen pixels (1x), 0 = none */
+/* Map pixels per screen pixel: 1 = near (the game's own hex size, 16:9 with side margins),
+ * 2 = far (twice the area). F9 steps through near, far and the game's own map. */
+static int s_zf = 1;
 static int s_zw = VP_W * 2;
 #define ZW s_zw
+#define ZH (VP_H * s_zf)
 
 static int s_enabled = -1;     /* F9 / AD_MAP_ZOOM */
 static int s_active;           /* enabled and on the map screen, this frame */
-static int s_last_line = 1 << 30;
 static int s_zx0, s_zy0;       /* map pixel of the zoomed area's top-left */
 
 /* Zoomed map, one byte per map pixel in the HD plane encoding
  * (priority<<7 | opaque<<6 | palette<<4 | colour). */
-static uint8_t s_zb[ZH][ZWMAX];   /* terrain (plane B) */
-static uint8_t s_za[ZH][ZWMAX];   /* grid, units, cursor (plane A, sprites merged on top) */
+static uint8_t s_zb[ZHMAX][ZWMAX];   /* terrain (plane B) */
+static uint8_t s_za[ZHMAX][ZWMAX];   /* grid, units, cursor (plane A, sprites merged on top) */
 static int s_ui_dx;            /* sideways shift of menu/window sprites this frame */
+/* $FF7000 (fog, movement range) as the planes show it: while a battle is prepared and played (V-int
+ * mode 4) the game uses that RAM as a buffer, with the map still on screen and fading out. */
+static uint8_t s_flags[4096];
+static void read_flags(void)
+{
+    if (g_ram[0x0110] != 4) memcpy(s_flags, &g_ram[RAM_FLAGS], sizeof s_flags);
+}
+static AdMapView s_view;       /* the area as ad_hd.c draws it in full colour */
 static int s_dbg[10];          /* what build() used this frame, for ad_record.c */
 static int s_spr_view[4];      /* view ($CD20, $CD21, $CD14, $CD16) of the game's last frame step */
 static int s_spr_applied[4];   /* the view that belongs to the sprite table now in VRAM */
@@ -117,7 +130,7 @@ static void hex_words(unsigned x, unsigned y, uint16_t b[6], uint16_t a[6])
         blk = ROM_PLAIN_BLOCKS + g * 12u;
     }
     for (int k = 0; k < 6; k++) b[k] = (uint16_t)rw(blk + 2u * (unsigned)k);
-    unsigned d0 = (g_ram[RAM_FLAGS + idx] & 0x40u) ? 0x8000u : 0u;
+    unsigned d0 = (s_flags[idx] & 0x40u) ? 0x8000u : 0u;
     if (cls & 0x80000000u) {
         uint32_t m = (cls & 0x20000000u) ? 0x60300u : 0x80002u;
         unsigned side = 0;
@@ -267,10 +280,11 @@ static int draw_map_sprites(const GVDP *v, unsigned X0, unsigned Y0, int moving,
         unsigned attr = (unsigned)v->vram[(e + 4) & 0xFFFFu] << 8 | v->vram[(e + 5) & 0xFFFFu];
         int x = (int)((((unsigned)v->vram[(e + 6) & 0xFFFFu] << 8 | v->vram[(e + 7) & 0xFFFFu]) & 0x1FFu)) - 128;
         if (!map_sprite(sz, attr) || y >= VP_Y + VP_H || y < -32 || x < -32 || x >= VP_X + VP_W) continue;
-        /* 3x2 unit sprites (tiles $094+) are drawn from RAM already unless a unit is moving.
+        /* 3x2 unit sprites (tiles $094+) are drawn from RAM already, all but the moving unit: that is
+         * tile $094 itself; the others stand on bridges, in towns and the like and stay in the table.
          * Other 3x2 sprites are effects in a hex and are always copied: the puff of a ranged
          * shot that misses is tile $021 at the target hex (map.md). */
-        if ((sz & 0x0Fu) == 0x09u && !moving && (attr & 0x7FFu) >= 0x094u) continue;
+        if ((sz & 0x0Fu) == 0x09u && (attr & 0x7FFu) >= 0x094u && (!moving || (attr & 0x7FFu) != 0x094u)) continue;
         int mx = x + offx, my = y + offy;
         if ((sz & 0x0Fu) == 0x0Fu) {
             /* The cursor sprite follows $CD1E/$CD20 a frame late when the view scrolls, so the
@@ -283,6 +297,11 @@ static int draw_map_sprites(const GVDP *v, unsigned X0, unsigned Y0, int moving,
             cursor = 1;
             *cur_px = mx;
             *cur_py = my;
+        }
+        if (s_view.sprites < AD_MAP_SPRITES) {
+            AdMapSprite *m = &s_view.sprite[s_view.sprites++];
+            m->x = mx; m->y = my; m->attr = attr;
+            m->kind = (sz & 0x0Fu) == 0x0Fu ? AD_SPR_CURSOR : (attr & 0x7FFu) >= 0x094u ? AD_SPR_UNIT : AD_SPR_EFFECT;
         }
         unsigned hs = ((sz >> 2) & 3u) + 1u, vs = (sz & 3u) + 1u;
         for (unsigned cx = 0; cx < hs; cx++)
@@ -317,13 +336,19 @@ static int glide(int cur, int target)
 static void build(const GVDP *v)
 {
     unsigned X0 = g_ram[RAM_VIEW_X], Y0 = g_ram[RAM_VIEW_Y];
+    static int zf;
     int margin = gvdp_hd_margin();
-    if (margin != s_margin) {                         /* area width changed: start centred again */
+    s_view.sprites = 0;
+    if (margin != s_margin || zf != s_zf) {           /* area size changed: start centred again */
         s_margin = margin;
-        s_zw = (VP_W + 2 * margin) * 2;
+        zf = s_zf;
+        s_zw = (VP_W + 2 * margin) * s_zf;
         s_cam_valid = 0;
     }
-    int edge = s_margin ? 0 : EDGE_MX;
+    int edge = s_margin ? 0 : EDGE_MX * s_zf / 2;
+    int cam_mx = (ZW - VP_W) / 2, cam_my = (ZH - VP_H) / 2;
+    if (cam_mx > CAM_MX) cam_mx = CAM_MX;
+    if (cam_my > CAM_MY) cam_my = CAM_MY;
     /* screen = map - (24*X0 - 10, 16*Y0 - 8) - 8*fine scroll (map.md, $009CD8) */
     int gx = 24 * (int)X0 - 10 + 8 * (int16_t)(g_ram[0xCD14] << 8 | g_ram[0xCD15]) + VP_X;
     int gy = 16 * (int)Y0 - 8 + 8 * (int16_t)(g_ram[0xCD16] << 8 | g_ram[0xCD17]) + VP_Y;
@@ -333,10 +358,10 @@ static void build(const GVDP *v)
     }
     s_zx0 = s_cam_x;
     s_zy0 = s_cam_y;
-    if (gx - CAM_MX < s_zx0) s_zx0 = gx - CAM_MX;
-    if (gx + VP_W + CAM_MX > s_zx0 + ZW) s_zx0 = gx + VP_W + CAM_MX - ZW;
-    if (gy - CAM_MY < s_zy0) s_zy0 = gy - CAM_MY;
-    if (gy + VP_H + CAM_MY > s_zy0 + ZH) s_zy0 = gy + VP_H + CAM_MY - ZH;
+    if (gx - cam_mx < s_zx0) s_zx0 = gx - cam_mx;
+    if (gx + VP_W + cam_mx > s_zx0 + ZW) s_zx0 = gx + VP_W + cam_mx - ZW;
+    if (gy - cam_my < s_zy0) s_zy0 = gy - cam_my;
+    if (gy + VP_H + cam_my > s_zy0 + ZH) s_zy0 = gy + VP_H + cam_my - ZH;
     /* keep the area on the map: clamp to its bounds, centre a map smaller than the area */
     int mx0 = 64, my0 = 64, mx1 = -1, my1 = -1;
     for (int i = 0; i < 4096; i++) {
@@ -367,6 +392,9 @@ static void build(const GVDP *v)
     s_cam_valid = 1;
     memset(s_za, 0, sizeof s_za);
     memset(s_zb, 0, sizeof s_zb);
+    s_view.x0 = s_zx0; s_view.y0 = s_zy0; s_view.w = ZW; s_view.h = ZH; s_view.zf = s_zf;
+    s_view.flags = s_flags;
+    s_view.planes = &s_za[0][0]; s_view.stride = ZWMAX;
 
     static int16_t unit_at[4096];
     memset(unit_at, 0xFF, sizeof unit_at);
@@ -403,7 +431,7 @@ static void build(const GVDP *v)
                 continue;
             }
             unsigned pal = unit_tiles(&g_ram[RAM_UNITS + (unsigned)n * 0x18u], tiles);
-            unsigned vis = (g_ram[RAM_FLAGS + idx] & 0x40u) ? 0x8000u : 0u;
+            unsigned vis = (s_flags[idx] & 0x40u) ? 0x8000u : 0u;
             int as_sprite = g_rom[ROM_SPRITE_TERRAIN + (terr(idx) & 0x7Fu)] != 0;
             for (int k = 0; k < 6; k++) {
                 int tx = px + 8 * (k % 3), ty = py + 8 * (k / 3);
@@ -425,9 +453,9 @@ static void build(const GVDP *v)
     s_dbg[6] = has_cursor ? cpx : -1; s_dbg[7] = has_cursor ? cpy : -1;
     s_dbg[8] = s_spr_applied[0]; s_dbg[9] = s_spr_applied[2];
     if (has_cursor)
-        /* the cursor's hex (24x16 at +8,+8 in its 32x32 sprite) on screen: 2 map px per 1x px;
+        /* the cursor's hex (24x16 at +8,+8 in its 32x32 sprite) on screen: s_zf map px per 1x px;
          * the area starts s_margin screen px left of the viewport */
-        place_ui(v, VP_X - s_margin + (cpx + 8 - s_zx0) / 2, VP_Y + (cpy + 8 - s_zy0) / 2, 12, 8);
+        place_ui(v, VP_X - s_margin + (cpx + 8 - s_zx0) / s_zf, VP_Y + (cpy + 8 - s_zy0) / s_zf, 24 / s_zf, 16 / s_zf);
 }
 
 /* The hex map is on screen when plane B's per-cell horizontal scroll shows the hex stagger:
@@ -463,6 +491,8 @@ static int on_map_screen(const GVDP *v)
 
 static const GVDP *s_vdp;
 static int s_since_hd;         /* V-ints since the last presented HD frame */
+static int s_new_frame = 1;
+static int s_on_map;           /* the hex map is on screen, zoomed or the game's own */
 
 static void layer_hook(void *user, const GVDP *v, int line, unsigned S, int width,
                        uint8_t *a, uint8_t *b, int stride)
@@ -470,19 +500,24 @@ static void layer_hook(void *user, const GVDP *v, int line, unsigned S, int widt
     (void)user;
     s_vdp = v;
     s_since_hd = 0;
-    if (line < s_last_line) {          /* new frame */
-        s_active = s_enabled > 0 && width >= VP_X + VP_W && on_map_screen(v);
+    /* Rows after the first may come from several threads (g_hd_parallel), so "a smaller line than
+     * before" is no test for a new frame. Line 0 and the first row after a V-int run alone. */
+    if (line == 0 || s_new_frame) {
+        s_new_frame = 0;
+        s_on_map = on_map_screen(v);
+        s_active = s_enabled > 0 && width >= VP_X + VP_W && s_on_map;
         s_ui_dx = 0;
+        read_flags();
         if (s_active) build(v);
+        ad_hd_frame(v, s_active ? &s_view : NULL);
     }
-    s_last_line = line;
-    if (!s_active || line < VP_Y || line >= VP_Y + VP_H) return;
+    if (!s_active || line < VP_Y || line >= VP_Y + VP_H || ad_hd_covers(line)) return;
     for (unsigned r = 0; r < S; r++) {
-        /* HD row -> zoomed map row: 2 map pixels per 1x pixel */
-        int zy = (int)(((unsigned)(line - VP_Y) * S + r) * 2u / S);
+        /* HD row -> zoomed map row: s_zf map pixels per 1x pixel */
+        int zy = (int)(((unsigned)(line - VP_Y) * S + r) * (unsigned)s_zf / S);
         uint8_t *ra = a + (size_t)r * (size_t)stride, *rb = b + (size_t)r * (size_t)stride;
         for (unsigned hx = (unsigned)VP_X * S; hx < (unsigned)(VP_X + VP_W) * S; hx++) {
-            unsigned zx = (unsigned)s_margin * 2u + (hx - (unsigned)VP_X * S) * 2u / S;
+            unsigned zx = ((unsigned)s_margin * S + hx - (unsigned)VP_X * S) * (unsigned)s_zf / S;
             ra[hx] = s_za[zy][zx];
             rb[hx] = s_zb[zy][zx];
         }
@@ -496,12 +531,13 @@ static int margin_hook(void *user, const GVDP *v, int line, unsigned S, int marg
 {
     (void)user; (void)v;
     if (!s_active || margin != s_margin || line < VP_Y || line >= VP_Y + VP_H) return 0;
-    unsigned right0 = (unsigned)(s_margin + VP_W) * 2u;      /* area column of the right margin */
+    if (ad_hd_covers(line)) return 1;
+    unsigned right0 = (unsigned)((s_margin + VP_W) * s_zf);      /* area column of the right margin */
     for (unsigned r = 0; r < S; r++) {
-        int zy = (int)(((unsigned)(line - VP_Y) * S + r) * 2u / S);
+        int zy = (int)(((unsigned)(line - VP_Y) * S + r) * (unsigned)s_zf / S);
         size_t o = (size_t)r * (size_t)stride;
         for (unsigned hx = 0; hx < (unsigned)margin * S; hx++) {
-            unsigned zx = hx * 2u / S;
+            unsigned zx = hx * (unsigned)s_zf / S;
             la[o + hx] = s_za[zy][zx];
             lb[o + hx] = s_zb[zy][zx];
             ra[o + hx] = s_za[zy][right0 + zx];
@@ -516,6 +552,7 @@ static int margin_hook(void *user, const GVDP *v, int line, unsigned S, int marg
 static int sprite_hook(void *user, int *x, int y, unsigned size, unsigned attr)
 {
     (void)user;
+    if (ad_hd_hides_sprite(*x, y, size, attr)) return 1;
     if (!s_active || y >= VP_Y + VP_H) return 0;
     if (map_sprite(size, attr)) return 1;
     if (s_margin && edge_sprite(attr)) return 1;      /* the map runs on past the border */
@@ -553,6 +590,23 @@ int ad_mapzoom_frame_step(int in_scroll)
 /* For ad_frame.c: is the zoomed map on screen (it fills the margins of lines 8–167)? */
 int ad_mapzoom_active(void) { return s_active && s_since_hd <= 40; }
 
+/* For ad_mouse.c: map pixel under a 1x screen point (x relative to the 320 px picture, so
+ * negative in the left margin). -1 = the zoomed map is not on screen (use the game's own view),
+ * 0 = it is but the point is outside it, 1 = *mx/*my set. Same mapping as layer_hook /
+ * margin_hook: s_zf map pixels per screen pixel, the area starts s_margin px left of the picture. */
+int ad_mapzoom_screen_to_map(int gx, int gy, int *mx, int *my)
+{
+    if (!ad_mapzoom_active()) return -1;
+    if (gy < VP_Y || gy >= VP_Y + VP_H || gx < VP_X - s_margin || gx >= VP_X + VP_W + s_margin) return 0;
+    *mx = s_zx0 + (gx - VP_X + s_margin) * s_zf;
+    *my = s_zy0 + (gy - VP_Y) * s_zf;
+    return 1;
+}
+
+/* For ad_mouse.c: sideways shift of menu/window sprites in the presented frame (place_ui). */
+int ad_mapzoom_ui_dx(void) { return ad_mapzoom_active() ? s_ui_dx : 0; }
+int ad_mapzoom_on_map(void) { return s_on_map && s_since_hd <= 40; }
+
 /* For the "HD map" row of the System settings screen (ad_spec.c). */
 int ad_mapzoom_enabled(void) { return s_enabled > 0; }
 const char *ad_port_setting(const char *key);           /* ad_lang.c */
@@ -565,21 +619,37 @@ void ad_mapzoom_toggle(void)
     fprintf(stderr, "[ADS] Zoomed-out map: %s\n", s_enabled ? "on" : "off");
 }
 
-/* Called every V-int (ad_spec.c): F9 toggles, hooks installed on first use. */
+/* Do hex a and its neighbour in direction k (0-5, table order) join (road, forest, ...)? For ad_hd.c. */
+int ad_mapzoom_joins(unsigned idx, int k, unsigned *nbr)
+{
+    int off[6];
+    nbrs(idx >> 6, off);
+    *nbr = (idx + (unsigned)off[k]) & 0xFFFu;
+    return (class_mask(terr(idx) & 0x7Fu) & class_mask(terr(*nbr) & 0x7Fu)) != 0;
+}
+
+/* 0 near, 1 far, 2 the game's own map (ad_menu.c: key and menu). */
+int ad_mapzoom_size(void) { return s_enabled <= 0 ? 2 : s_zf - 1; }
+void ad_mapzoom_set_size(int size)
+{
+    if ((size == 2) == (s_enabled > 0)) ad_mapzoom_toggle();
+    s_zf = size == 1 ? 2 : 1;
+    ad_port_store("hd_zoom", s_zf == 1 ? "near" : "far");
+    fprintf(stderr, "[ADS] Map size: %s\n", s_enabled <= 0 ? "original" : s_zf == 1 ? "near" : "far");
+}
+
+/* Called every V-int (ad_spec.c): hooks installed on first use. */
 void ad_mapzoom_vint(void)
 {
-    static int key_down;
     if (s_enabled < 0) {
-        const char *e = getenv("AD_MAP_ZOOM"), *v = ad_port_setting("hd_map");
+        const char *e = getenv("AD_MAP_ZOOM"), *v = ad_port_setting("hd_map"), *z = ad_port_setting("hd_zoom");
+        if (z && !strcmp(z, "far")) s_zf = 2;
         s_enabled = e ? atoi(e) > 0 : !v || strcmp(v, "off") != 0;   /* on by default */
         if (memcmp(&g_rom[0x100], "SEGA", 4) != 0) { s_enabled = 0; return; }
         gvdp_hd_set_hooks(layer_hook, sprite_hook, NULL);
         gvdp_hd_set_margin_hook(margin_hook, NULL);
         fprintf(stderr, "[ADS] Zoomed-out map (HD frame): %s, F9 toggles\n", s_enabled ? "on" : "off");
     }
-    const Uint8 *ks = SDL_GetKeyboardState(NULL);
-    int down = ks && ks[SDL_SCANCODE_F9];
-    if (down && !key_down) ad_mapzoom_toggle();
-    key_down = down;
     s_since_hd++;
+    s_new_frame = 1;
 }

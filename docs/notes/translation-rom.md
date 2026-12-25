@@ -20,10 +20,12 @@ recompiler finds the new routine through the `jsr` (native, not interpreted).
 | `$101FF0` | long pointers to strings the port adds (no JP original): [0] label "HD map" of the System settings screen, [1] (`$101FF4`) the eight "CAMPAIGN START 19xx" strings of the title menu's start-year row (`menu.md`); read by `ad_spec.c` |
 | `$101FF8` | long pointer to the language block (below) |
 | `$101FFC` | long pointer to two strings the port adds: the Record menu row "Restart" and its dialog title (`campaign.md`, "Restart"), each as long as the "Give up" string it stands in for |
+| `$101F50` | label "GREAT" of the turn screen, room for 5 extended glyphs (Chinese writes over it) |
 | `$102000` | new strings (same format as the original, `text.md`), then the unpacked English briefing blocks and their long-pointer tables, the repacked intro graphics, the strings of the "Language" row and the language block |
-| up to `$1FFFFF` | room for text data (used up to `$169F6E`) |
+| up to `$1FFFFF` | room for text data (used up to `$17C32E`) |
 | `$200000–$20FFFF` | filler: the battery RAM lies over it (`saving.md`) |
-| `$210000` | extended glyphs, 32 bytes each, same format as the font (22,223, up to `$2BD9E0`; room to `$2FFFFF`) |
+| `$210000` | extended glyphs, 32 bytes each, same format as the font (23,562, up to `$2C8140`; room for 29,696, to `$2F7FFF`) |
+| `$2F8000–$2FFFFF` | the port's own (`ad_extra.c`): unit records for lists `$2F8000`, the glyphs of its menu words `$2FA600` (number 30000 on, `ad_words.h`), strings and menu tables `$2FFE00` on; `translate_rom.py` stops before it |
 
 ## Glyph lookup patch
 
@@ -92,6 +94,7 @@ so lists look uniform), `fixed` (game-font prefix such as a year), `indent` (bla
 (`tools/hd/typeface.py`, font files in `tools/hd/fonts/`; small size: its condensed width): slots of the typeface's advance
 widths, one baseline with descenders – see `hd-graphics.md`. `--game-font` sets it with the
 game's pixel glyphs as before. The intro graphics (`[[graphic]]`) keep the game glyphs.
+Rasterizing is Pillow's FreeType, the same on every system.
 Alignment: **left by default**; centred only where the JP starts with 2+ blanks (timeline
 captions).
 
@@ -122,7 +125,7 @@ forms), each site disassembled.
   from the in-place name tables, so they show the translated names. `$FFCC00` is the first save
   block: the scenario name and the army names are copied into the save (`saving.md`).
 
-## Language block (English, German, French, Spanish, Japanese in one ROM)
+## Language block (English, German, French, Spanish, Chinese, Japanese in one ROM)
 
 Evidence: headless runs of the tr build (`tools/drive.py`): boot in German, French, Spanish and Japanese
 (`AD_LANG`, stored choice), STANDARD menus, scenario list, turn screen, map, command and
@@ -138,9 +141,8 @@ writing that language's records over the ROM image in memory. The game has no ch
 Block (pointer at `$101FF8`): `count.w, 0.w, label.l` (string of the "Language" row,
 `menu.md`); per language `code` (2 ASCII characters), `0.w`, `value.l` (the row's value
 string); then per language after the first its records `address.l, length.w, kind.w, bytes`
-(padded to even), address 0 ends a language. Order = order of the row: en, de, fr, es, jp
-(`LANGUAGES` in `translate_rom.py`). de 296 records / 9,165 bytes, fr 293 / 9,071, es 307 /
-9,199, jp 718 / 15,650.
+(padded to even), address 0 ends a language. Order = order of the row: en, de, fr, es, zh, jp
+(`LANGUAGES` in `translate_rom.py`; the build prints records and bytes of each).
 
 | Text | Japanese (original bytes) | A translation (German, French, Spanish) |
 |---|---|---|
@@ -170,19 +172,39 @@ bytes in `$FFC800–$FFC9FF` / `$FFCC00–$FFCCFF` that equal a kind 1/2 name of
 are replaced by the current one's. Unit, weapon and terrain names are read from the ROM tables
 on every draw.
 
-**Stored:** `ad-port.ini` (`language = en|de|fr|es|jp`) in the data folder (`GENESIS_USER_DIR`, else
+**Stored:** `ad-port.ini` (`language = en|de|fr|es|zh|jp`) in the data folder (`GENESIS_USER_DIR`, else
 the working directory = the build folder); read at the first V-int, before any text is drawn.
-`AD_LANG=en|de|fr|es|jp` overrides it at start. Without a stored `language` (first start, or
+`AD_LANG=en|de|fr|es|zh|jp` overrides it at start; `AD_LANG_DEFAULT` is the language until one is
+stored (`play-hd.bat` and the package set `zh`). Without a stored `language` (first start, or
 never switched) the system decides: `SDL_GetPreferredLocales()` (Windows display languages,
 macOS preferred languages, in order), the first the block has (`ja` = `jp`), else English; not
 stored, so it follows a change of the system language (log: `[ADS] Language from the system`).
 Tested on Windows with `SDL_PREFERRED_LOCALES` (SDL's override): `fr_FR,en_US` → fr,
 `it_IT,es_ES` → es, `ja_JP` → jp, `it_IT,nl_NL` → en. jp/en builds have no block and no row.
 
-**HD:** the pack holds the cells of every translation (22,705); Japanese text shows the game's
-glyphs enlarged. Each translation adds its string copies, briefing copy and glyphs to the ROM:
-about 100 KB of text data and 4,500 glyph cells (143 KB). Five languages need 1.14 MiB, more
-than the megabyte above `$100000` of a 2 MiB ROM – hence 3 MiB.
+**HD:** the pack holds the cells of every translation; Japanese text shows the game's
+glyphs enlarged. Each Latin translation adds its string copies, briefing copy and glyphs to the ROM:
+about 100 KB of text data and 4,500 glyph cells (143 KB). Chinese shares its cells (a character is one cell):
+about 1,900 of them. All languages need more than the megabyte above `$100000` of a 2 MiB ROM – hence 3 MiB.
+
+## Chinese (`translation/zh`)
+
+Evidence: `tools/zh_screens.py`, every kind of screen in the HD picture.
+
+- **16x16 text:** one character per 16x16 cell, Noto Sans SC Medium (`art/hd/NotoSansSC-Medium.otf`, OFL) at 15 px
+  (`typeface.HanFont`). A run of digits, Latin letters and blanks is set narrow, half a cell per character, rounded up per
+  run. Equal cells share a glyph. No two characters may look the same at 1x (未 末), because the HD picture is found by
+  the 1x cell: the font takes another threshold for the second one.
+- **Room:** a string has as many cells as the Japanese one. What does not fit, has no glyph or no such key stays English; the
+  build lists it as `rejected`.
+- **Briefings:** 17 cells per row, 7 rows per page. Rows break between characters; no closing sign at the start of a row, no
+  opening one at its end, digits and Latin words whole (`wrap_han`).
+- **Latin strings of the Japanese game** (NOW, END, ON, OFF, REAL, AUTO, FAST, TURN): `translation/script/text-latin.toml`
+  with `keep = true`; the other languages show the game's bytes, Chinese has `translation/zh/latin.toml`, also for "GREAT"
+  and the two intro pictures.
+- **8x8 font:** no room for Chinese. The ROM's names stay English in Chinese mode; the program draws the names of `names.toml` and
+  the labels of `labels.toml` over them in the HD picture (`hd-art.md`, "Chinese names and labels"). With the art off
+  (F10) they are English.
 
 ## Great-victory date on the turn screen
 

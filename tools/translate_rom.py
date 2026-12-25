@@ -27,6 +27,9 @@ Name tables (8x8 font, fixed 8 characters; translation/script/names-*.toml) are 
 Briefings (translation/script/brief-*.toml, docs/notes/briefings.md): the packed blocks stay; the
 game draws from an unpacked copy in the ROM (rows with English cells, word-wrapped) through a table
 of long pointers, read by a lookup routine that replaces the offset lookup at the call site.
+Chinese (translation/zh): one character per 16x16 cell, drawn from Noto Sans SC (typeface.HanFont). An entry
+that does not fit stays English and is reported ("rejected"). The 8x8 font has no Chinese, so the name tables
+stay English; the program draws the names of translation/zh/names.toml over them (tools/hd/hantext.py).
 Intro graphics (translation/script/graphics.toml): the Nemesis-packed tiles are unpacked, the
 Japanese lettering is replaced by English set in the game font, the tiles are repacked after the
 briefings and the lea at the call site points to them.
@@ -35,6 +38,7 @@ briefings and the lea at the call site points to them.
 """
 import argparse
 import glob
+import re
 import hashlib
 import os
 import sys
@@ -45,6 +49,7 @@ import adtext  # noqa: E402
 import nemesis  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hd"))
 import typeface  # noqa: E402
+import hantext  # noqa: E402
 
 JP_SHA256 = "47360b90ee077c2df7bb8f8bb6f46bbea25d7e5b1fd975cdf507c1048d80b062"
 ROM_SIZE = 0x300000
@@ -53,6 +58,7 @@ ROM_SIZE = 0x300000
 # which the port does at reset (ad_spec.c).
 TEXT_END = 0x200000
 EXT_GLYPHS = 0x210000
+EXT_END = 0x2F8000    # the port uses the rest (ad_extra.c: words of its own, unit lists, menus)
 ROUTINE = 0x100000
 REDIRECT = 0x100060
 TABLE = 0x100100
@@ -258,6 +264,8 @@ def small_glyphs(path=SMALL_FONT, top=SMALL_TOP):
 def set_text(text, glyphs, space=SPACE_WIDTH):
     """Columns of the proportionally set text. Typeface fonts (typeface.TextFont, `spaced`):
     every glyph is a slot of its advance width, spaces are the font's own."""
+    if hasattr(glyphs, "layout"):
+        return glyphs.layout(text)[0]
     spaced = getattr(glyphs, "spaced", False)
     if spaced:
         space = glyphs.space
@@ -309,10 +317,12 @@ def load_scripts(root):
 #   [port]      "HD map" = "text"                 (strings the port adds)
 #   [names.<section>]  "English name" = "name"    (8 characters of the 8x8 font)
 #   [[briefing]] block, offset, text = [...]      (items as `en` in brief-*.toml)
+# Chinese may also translate the Latin strings of the Japanese game (translation/script/text-latin.toml,
+# keep = true: the other languages show the game's own bytes).
 # LANGUAGES: code, the row's value on the System settings screen; English is the ROM as built,
 # Japanese the original bytes.
 LANGUAGES = [("en", "English"), ("de", "Deutsch"), ("fr", "Français"), ("es", "Español"),
-             ("jp", "Japanese")]
+             ("zh", "中文"), ("jp", "Japanese")]
 
 
 def load_language(root, code):
@@ -331,6 +341,20 @@ def load_language(root, code):
     return data
 
 
+def han_text(data):
+    """Every character of a language's texts (load_language), so that look-alikes are told apart in one order."""
+    found = []
+
+    def walk(x):
+        if isinstance(x, str):
+            found.append(x)
+        for y in x.values() if isinstance(x, dict) else x if isinstance(x, (list, tuple)) else ():
+            walk(y)
+    for key in ("strings", "captions", "graphics", "port", "briefing"):
+        walk(data[key])
+    return "".join(c for c in "".join(found) + "中文" if c >= " ")
+
+
 def language_strings(strings, texts, code):
     """The [[string]] entries with a language's texts in place of the English ones."""
     out = []
@@ -340,6 +364,8 @@ def language_strings(strings, texts, code):
     for st in strings:
         st = dict(st, file=f"{code}/{st['file']}")
         t = texts.get(st["addr"])
+        if t is not None:
+            st.pop("keep", None)
         if isinstance(t, dict):
             st.update({k: v for k, v in t.items() if k != "text"})
             t = t.get("text")
@@ -353,18 +379,17 @@ def language_strings(strings, texts, code):
 
 
 def check_fit(jp, strings, big, small):
-    """Every string that does not fit its box, as one message (render stops at the first)."""
+    """[(address, message)] of every string that does not fit its box (render stops at the first)."""
     found = all_strings(jp)
     errors = []
     for st in strings:
-        if st["addr"] not in found:
+        if st["addr"] not in found or st.get("keep"):
             continue
         try:
             render(dict(st), len(found[st["addr"]][0]), big, small)
         except SystemExit as e:
-            errors.append(str(e))
-    if errors:
-        sys.exit("\n".join(errors))
+            errors.append((st["addr"], str(e)))
+    return errors
 
 
 def all_strings(jp):
@@ -387,11 +412,18 @@ def set_best(text, count_px, big, small, font=None):
             continue
         try:
             cols = set_text(text, glyphs, space)
-        except ValueError:
+        except ValueError as e:
+            if hasattr(glyphs, "layout"):
+                sys.exit(str(e))
             continue
         if len(cols) <= count_px:
             return cols, name
     return None, None
+
+
+def han_gap(text, width):
+    """Pixels between a game-font prefix (a year) and Chinese: a blank cell if there is room, none before 年."""
+    return 16 if not text.startswith("年") and (typeface.han_cells(text) + 1) * 16 <= width else 0
 
 
 def render(st, count, big, small):
@@ -399,10 +431,12 @@ def render(st, count, big, small):
     Forms: en (whole width; indent = cells of blank before it), fixed + en (monospaced game-font prefix such as a year, then the
     text after TEXT_GAP px), parts = [[cell, text], ...] (text at fixed cells). Big font if it
     fits, else the small one. align: left (default), center (default when the JP starts with 2+ blanks), right."""
+    big, small = st.get("fonts", (big, small))
     prefix = [FIXED_CODES[ch] for ch in st.get("fixed", "")]
     width = (count - len(prefix)) * 16
     where = f"{st['file']}: ${st['addr']:06X}"
     font = st.get("font")
+    grid = hasattr(big, "layout")           # Chinese: a character is a cell, so texts start at half cells
     if "parts" in st:
         cols = []
         used = None
@@ -414,6 +448,8 @@ def render(st, count, big, small):
         name = used
     else:
         gap = (TEXT_GAP if prefix and st["en"] else 0) + st.get("indent", 0) * 16
+        if grid and prefix:
+            gap = han_gap(st["en"], width) + st.get("indent", 0) * 16
         cols, name = set_best(st["en"], width - gap, big, small, font)
         if cols is None:
             sys.exit(f"{where}: too long for {width - gap} px: {st['en']!r}")
@@ -423,7 +459,7 @@ def render(st, count, big, small):
         align = st.get("align", "center" if st["jp"].startswith("\u3000\u3000") and plain else "left")
         free = width - gap - len(cols)
         lead = gap + (free // 2 if align == "center" else free if align == "right" else 0)
-        cols = [0] * lead + cols
+        cols = [0] * (lead // 8 * 8 if grid else lead) + cols
     cells = cells_of(cols) if any(cols) else []
     return prefix, cells, name
 
@@ -444,7 +480,7 @@ def apply_text(rom, jp, strings, chars, big, small, ext, pos):
     # group = name: if one member of a group needs the small font, all members use it.
     small_groups = set()
     for st in by_addr.values():
-        if "group" in st and "font" not in st and render(st, len(found[st["addr"]][0]), big, small)[2] == "small":
+        if "group" in st and "font" not in st and not st.get("keep") and render(st, len(found[st["addr"]][0]), big, small)[2] == "small":
             small_groups.add(st["group"])
     for st in by_addr.values():
         if st.get("group") in small_groups and "font" not in st:
@@ -465,7 +501,7 @@ def apply_text(rom, jp, strings, chars, big, small, ext, pos):
         for a in run:
             codes, end = found[a]
             table.append((a, pos))
-            if a not in by_addr:
+            if a not in by_addr or by_addr[a].get("keep"):
                 rom[pos:pos + end - a] = jp[a:end]
                 pos += end - a
                 continue
@@ -501,6 +537,38 @@ def wrap(text, glyphs, width, space=SPACE_WIDTH):
     return rows
 
 
+CLOSING = set("，。、；：？！）》〉」』】〕”’…—·％℃,.;:?!)%")      # not at the start of a row
+OPENING = set("（《〈「『【〔“‘(")                                # not at the end of one
+HAN_TOKEN = re.compile(r"\u2014+|\u2026+|[^\x20-\x7E\u00A0-\u00B6\u00B8-\u024F]| |[\x21-\x7E\u00A0-\u00B6\u00B8-\u024F]+")
+
+
+def wrap_han(text, cells=BRIEF_CELLS):
+    """Rows of Chinese text: broken between characters, digits and Latin words whole, no closing sign at the
+    start of a row and no opening one at its end."""
+    tokens = HAN_TOKEN.findall(text)
+    if "".join(tokens) != text:
+        raise ValueError(f"cannot split {text!r}")
+    rows, at = [], 0
+    while at < len(tokens):
+        if tokens[at] == " " and rows:
+            at += 1
+            continue
+        end = at
+        while end < len(tokens) and typeface.han_cells("".join(tokens[at:end + 1]).rstrip(" ")) <= cells:
+            end += 1
+        if end == at:
+            raise ValueError(f"word wider than a row: {tokens[at]!r}")
+        if end < len(tokens):
+            cut = end
+            while cut > at + 1 and (tokens[cut][0] in CLOSING or tokens[cut - 1] in OPENING):
+                cut -= 1
+            if not (tokens[cut][0] in CLOSING or tokens[cut - 1] in OPENING):
+                end = cut
+        rows.append("".join(tokens[at:end]).rstrip(" "))
+        at = end
+    return rows
+
+
 def brief_rows(en, glyphs):
     """Rows of a translated briefing (list of column lists, None = blank row). Items of en:
     "" = blank row, "^text" = one centred row, "<page>" = blank rows up to the next page (the game
@@ -508,6 +576,7 @@ def brief_rows(en, glyphs):
     (blank rows up to the next page if it does not fit on this one); any other item is a
     paragraph, word-wrapped (one of several rows does not start on the last row of a page)."""
     width = BRIEF_CELLS * 16
+    grid = hasattr(glyphs, "layout")
 
     def rows_of(items):
         rows = []
@@ -518,7 +587,9 @@ def brief_rows(en, glyphs):
                 cols = set_text(item[1:].strip(), glyphs, BRIEF_SPACE)
                 if len(cols) > width:
                     raise ValueError(f"centred row too long ({len(cols)} px): {item!r}")
-                rows.append([0] * ((width - len(cols)) // 2) + cols)
+                rows.append([0] * ((width - len(cols)) // (16 if grid else 2) * (8 if grid else 1)) + cols)
+            elif grid:
+                rows += [set_text(line, glyphs) for line in wrap_han(item)]
             else:
                 rows += [set_text(line, glyphs, BRIEF_SPACE) for line in wrap(item, glyphs, width, BRIEF_SPACE)]
         return rows
@@ -540,11 +611,12 @@ def brief_rows(en, glyphs):
     return rows
 
 
-def apply_briefings(rom, jp, briefs, chars, glyphs, ext, pos, lang, tables=None):
+def apply_briefings(rom, jp, briefs, chars, glyphs, ext, pos, lang, tables=None, rejected=None):
     """Copy every briefing block to pos, unpacked, translated entries replaced; then a long
     pointer table per block and the lookup patch. Returns (pos, stats, tables: block → address
     of its pointer table). With `tables` (a further language) only the copies are written and
-    the language's pointer table becomes a record over the English one."""
+    the language's pointer table becomes a record over the English one. With `rejected` (a list) an
+    entry that cannot be set gets its `fallback` = (items, font) and is noted there."""
     blocks = adtext.briefings(jp, chars)
     by_key = {}
     for b in briefs:
@@ -569,9 +641,12 @@ def apply_briefings(rom, jp, briefs, chars, glyphs, ext, pos, lang, tables=None)
             if list(b["jp"]) != rows:
                 sys.exit(f"{b['file']}: {name} +${offset:04X}: jp rows differ from the ROM")
             try:
-                new_rows = brief_rows(b["en"], glyphs)
+                new_rows = brief_rows(b["en"], b.get("face", glyphs))
             except ValueError as e:
-                sys.exit(f"{b['file']}: {name} +${offset:04X}: {e}")
+                if rejected is None:
+                    sys.exit(f"{b['file']}: {name} +${offset:04X}: {e}")
+                rejected.append(f"briefing {name} +${offset:04X}: {e}")
+                new_rows = brief_rows(*b["fallback"])
             for i, cols in enumerate(new_rows):
                 last = BRIEF_LAST if i == len(new_rows) - 1 else 0
                 cells = cells_of(cols) if cols and any(cols) else []
@@ -612,38 +687,48 @@ def apply_briefings(rom, jp, briefs, chars, glyphs, ext, pos, lang, tables=None)
     return pos, stats, made
 
 
-def letter_graphic(jp, g, text, glyphs):
-    """The graphic's Nemesis data with `text` in its lettering area; returns (packed, end)."""
-    addr = g["addr"]
-    tiles, end = nemesis.unpack(jp, addr)
-    tiles = bytearray(tiles)
-    w, h = g["cols"] * 8, g["rows"] * 8
-    cols = set_text(text, glyphs, BRIEF_SPACE)
-    if len(cols) + ("shadow" in g) > w:
-        sys.exit(f"{g['name']}: {text!r} is {len(cols)} px, area {w} px")
+def lettering(g, cols, scale=1):
+    """[(tile of the graphic, rows of palette indices)] of the lettering area with the text columns centred."""
+    w, h = g["cols"] * 8 * scale, g["rows"] * 8 * scale
     px = [[0] * w for _ in range(h)]
-    x0 = (w - len(cols)) // 2
-    for layer, dx in ((g.get("shadow"), 1), (g["ink"], 0)):
+    x0 = (w - len(cols)) // 2 // scale * scale
+    for layer, dx in ((g.get("shadow"), scale), (g["ink"], 0)):
         if layer is None:
             continue
         for x, c in enumerate(cols):
-            for y in range(16):
-                if (c >> y) & 1 and g["top"] + y + dx < h:
-                    px[g["top"] + y + dx][x0 + x + dx] = layer
+            for y in range(16 * scale):
+                if (c >> y) & 1 and g["top"] * scale + y + dx < h:
+                    px[g["top"] * scale + y + dx][x0 + x + dx] = layer
+    out, side = [], 8 * scale
     for k in range(g["cols"] * g["rows"]):
         if g["order"] == "rows":
             tx, ty = k % g["cols"], k // g["cols"]
         else:
             tx, ty = k // g["rows"], k % g["rows"]
-        t = (g["first"] + k) * 32
-        tiles[t:t + 32] = bytes((px[ty * 8 + y][tx * 8 + x] << 4) | px[ty * 8 + y][tx * 8 + x + 1]
-                                for y in range(8) for x in range(0, 8, 2))
+        out.append((g["first"] + k, [row[tx * side:(tx + 1) * side] for row in px[ty * side:(ty + 1) * side]]))
+    return out
+
+
+def tile_bytes(rows):
+    return bytes(row[x] << 4 | row[x + 1] for row in rows for x in range(0, 8, 2))
+
+
+def letter_graphic(jp, g, text, glyphs):
+    """The graphic's Nemesis data with `text` in its lettering area; returns (packed, end)."""
+    addr = g["addr"]
+    tiles, end = nemesis.unpack(jp, addr)
+    tiles = bytearray(tiles)
+    cols = set_text(text, glyphs, BRIEF_SPACE)
+    if len(cols) + ("shadow" in g) > g["cols"] * 8:
+        sys.exit(f"{g['name']}: {text!r} is {len(cols)} px, area {g['cols'] * 8} px")
+    for tile, rows in lettering(g, cols):
+        tiles[tile * 32:tile * 32 + 32] = tile_bytes(rows)
     return nemesis.pack(bytes(tiles)), end
 
 
 def apply_graphics(rom, jp, graphics, glyphs, pos, lang, others):
     """Re-letter Nemesis-packed tiles; the repacked data goes to pos, the lea at the site to it.
-    others: [(records, {name: text})] – a further language's data goes over the English one."""
+    others: [(records, {name: text}, font)] – a further language's data goes over the English one."""
     stats = []
     for g in graphics:
         site, addr = g["site"], g["addr"]
@@ -656,32 +741,21 @@ def apply_graphics(rom, jp, graphics, glyphs, pos, lang, others):
         stats.append(f"{g['name']} {len(packed)} B (was {end - addr})")
         lang.append((pos, bytes(jp[addr:end]), 0))      # Japanese: the original packed tiles
         room = max(len(packed), end - addr)
-        for records, texts in others:
+        for records, texts, font in others:
             if texts.get(g["name"], g["en"]) != g["en"]:
-                data = letter_graphic(jp, g, texts[g["name"]], glyphs)[0]
+                data = letter_graphic(jp, g, texts[g["name"]], font)[0]
                 records.append((pos, data, 0))
                 room = max(room, len(data))
         pos += room
     return pos, stats
 
 
-ASCII_EXTRA = {" ": "\u3000", "-": "―", "'": "’"}
-
-
 def encode_name(text, inv):
-    """8x8 codes of an English name: ASCII as the full-width characters of the charmap,
-    plus Ⅰ–Ⅹ, ㎜, ㎏ as they are."""
-    codes = []
-    for ch in text:
-        if ch in ASCII_EXTRA:
-            ch = ASCII_EXTRA[ch]
-        elif "!" <= ch <= "~":
-            ch = chr(ord(ch) + 0xFEE0)
-        code = inv.get(ch)
-        if code is None or code >= 0xA8:
-            sys.exit(f"not in the 8x8 font: {ch!r} in {text!r}")
-        codes.append(code)
-    return codes
+    """8x8 codes of an English name (hantext.encode)."""
+    try:
+        return hantext.encode(text, inv)
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 def apply_names(rom, jp, tables, chars, lang, others):
@@ -826,9 +900,9 @@ def port_string(text, group, strings):
     return st
 
 
-def apply_language(rom, jp, strings, big, small, ext, pos, records, port):
+def apply_language(rom, jp, strings, big, small, ext, pos, records, port, rejected):
     """The strings of the Language row and the language block; returns (pos, stats).
-    records: {code: [(address, bytes, kind)]}, port: {code: (strings, {English text: text})}."""
+    records: {code: [(address, bytes, kind)]}, port: {code: (strings, {English text: text}, font, small font)}."""
     found = all_strings(jp)
     count = len(found[0x0EF4BD][0])
     label = pos
@@ -837,7 +911,8 @@ def apply_language(rom, jp, strings, big, small, ext, pos, records, port):
     pos += 1 + 4 * count
     # the "HD map" label of apply_extra and the label above, in the other languages
     hd_map = int.from_bytes(rom[EXTRA_POINTERS:EXTRA_POINTERS + 4], "big")
-    added = [(hd_map, EXTRA_STRINGS[0][0], count, "settings"), (label, LANGUAGE_LABEL, count, "settings")]
+    great = VICTORY + len(bytes.fromhex(VICTORY_CODE.format(row=0, label=0)))      # apply_victory_date
+    added = [(great, VICTORY_LABEL, len(VICTORY_LABEL), None), (hd_map, EXTRA_STRINGS[0][0], count, "settings"), (label, LANGUAGE_LABEL, count, "settings")]
     assert rom[RESTART_POINTER:RESTART_POINTER + 4] == b"\xFF" * 4, f"${RESTART_POINTER:06X} not free"
     rom[RESTART_POINTER:RESTART_POINTER + 4] = pos.to_bytes(4, "big")
     for text, like in RESTART_STRINGS:
@@ -862,20 +937,28 @@ def apply_language(rom, jp, strings, big, small, ext, pos, records, port):
         data = string_bytes(v, LANGUAGE_VALUE_CELLS, big, small, ext)
         rom[pos:pos + len(data)] = data
         pos += len(data)
-    for code, (other_strings, texts) in port.items():
+    for code, (other_strings, texts, *fonts) in port.items():
         for addr, text, n, group in added:
             if texts.get(text, text) != text:
                 st = port_string(texts[text], group, other_strings)
-                records[code].append((addr, string_bytes(st, n, big, small, ext), 0))
+                if text == VICTORY_LABEL:
+                    st["align"] = "right"        # stands above NOW and END, which end there
+                try:
+                    records[code].append((addr, string_bytes(st, n, *fonts, ext), 0))
+                except SystemExit as e:
+                    if code != "zh":
+                        raise
+                    rejected.append(f"port {text!r}: {e}")
     # the values: one font for all, the small one if any is too wide for the big one
-    values = [{"file": "translate_rom.py", "addr": 0, "jp": "", "en": v} for _, v in LANGUAGES]
-    if any(render(v, LANGUAGE_VALUE_CELLS, big, small)[2] == "small" for v in values):
-        for v in values:
+    values = [({"file": "translate_rom.py", "addr": 0, "jp": "", "en": v}, *(port["zh"][2:] if code == "zh" else (big, small)))
+              for code, v in LANGUAGES]
+    if any(render(v, LANGUAGE_VALUE_CELLS, *fonts)[2] == "small" for v, *fonts in values):
+        for v, *_ in values:
             v["font"] = "small"
     value_at = []
-    for v in values:
+    for v, *fonts in values:
         value_at.append(pos)
-        data = string_bytes(v, LANGUAGE_VALUE_CELLS, big, small, ext)
+        data = string_bytes(v, LANGUAGE_VALUE_CELLS, *fonts, ext)
         rom[pos:pos + len(data)] = data
         pos += len(data)
 
@@ -908,7 +991,7 @@ def apply_victory_date(rom):
     label = VICTORY + len(code)
     code = bytes.fromhex(VICTORY_CODE.format(row=END_ROW_ORIG - 0x10 + 2 * col, label=label))
     text = bytes([len(VICTORY_LABEL) - 1] + [FIXED_CODES[c] for c in VICTORY_LABEL])
-    assert label + len(text) <= STRINGS
+    assert label + 1 + 4 * len(VICTORY_LABEL) <= SPEED_POINTER       # room for any text of that many cells
     rom[VICTORY:label] = code
     rom[label:label + len(text)] = text
 
@@ -952,10 +1035,23 @@ def main():
     lang = records["jp"]
     more = {code: load_language(adtext.ROOT, code) for code in records if code != "jp"}
     # the other languages' strings, before apply_text fixes the fonts of the English groups
+    known = {st["addr"] for st in strings}
+    rejected = [f"text {a:06X}: no such string" for a in sorted(set(more["zh"]["strings"]) - known)]
+    more["zh"]["strings"] = {a: t for a, t in more["zh"]["strings"].items() if a in known}
     more_strings = {code: language_strings(strings, data["strings"], code) for code, data in more.items()}
+    # Chinese: what cannot be set stays English
+    han = typeface.HanFont(han_text(more["zh"]))
+    fonts = {code: (han, han, han, han) if code == "zh" else (glyphs, small, brief, game_glyphs) for code in more}
+    for addr, message in check_fit(jp, [st for st in more_strings["zh"] if st["addr"] in more["zh"]["strings"]], han, han):
+        rejected.append(f"text {message}")
+        del more["zh"]["strings"][addr]
+    more_strings["zh"] = language_strings(strings, more["zh"]["strings"], "zh")
+    for st in more_strings["zh"]:
+        if st["addr"] in more["zh"]["strings"]:
+            st["fonts"] = (han, han)
     pos = STRINGS
     worst = 0
-    def caption_data(cap, texts):
+    def caption_data(cap, texts, glyphs=glyphs):
         """A caption's lines as string bytes; checks the JP lines. Returns (bytes, JP end)."""
         nonlocal worst
         src = cap["addr"]
@@ -964,7 +1060,8 @@ def main():
             codes, src = adtext.read_codes(jp, src)
             if adtext.decode(codes, chars) != line["jp"]:
                 sys.exit(f"${cap['addr']:06X}: script says {line['jp']!r}, ROM has {adtext.decode(codes, chars)!r}")
-            cols = [0] * TEXT_GAP + set_text(text, glyphs)
+            gap = han_gap(text, MAX_TEXT_CELLS * 16) if hasattr(glyphs, "layout") else TEXT_GAP
+            cols = [0] * gap + set_text(text, glyphs)
             cells = cells_of(cols)
             worst = max(worst, len(cols))
             if args.measure:
@@ -992,7 +1089,13 @@ def main():
             if site in texts["captions"]:
                 if len(texts["captions"][site]) != len(cap["lines"]):
                     sys.exit(f"translation/{code}: caption {site:06X} needs {len(cap['lines'])} lines")
-                other = caption_data(cap, texts["captions"][site])[0]
+                try:
+                    other = caption_data(cap, texts["captions"][site], fonts[code][0])[0]
+                except (ValueError, SystemExit) as e:
+                    if code != "zh":
+                        raise
+                    rejected.append(f"caption {site:06X}: {e}")
+                    continue
                 records[code].append((pos, other, 0))
                 room = max(room, len(other))
         pos += room
@@ -1000,7 +1103,10 @@ def main():
         print(f"widest line {worst} px of {MAX_TEXT_CELLS * 16}, {len(ext)} extended glyphs")
         return
     for code in more:
-        check_fit(jp, more_strings[code], glyphs, small)
+        if code != "zh":
+            errors = check_fit(jp, more_strings[code], glyphs, small)
+            if errors:
+                sys.exit("\n".join(message for _, message in errors))
     pos, table, text_stats = apply_text(rom, jp, strings, chars, glyphs, small, ext, pos)
     pos = apply_extra(rom, jp, strings, glyphs, small, ext, pos)
     pos, brief_stats, brief_tables = apply_briefings(rom, jp, briefs, chars, brief, ext, pos, lang)
@@ -1014,16 +1120,22 @@ def main():
         unknown = set(data["briefing"]) - {(b["block"], b["offset"]) for b in briefs}
         if unknown:
             sys.exit(f"translation/{code}: no such briefing: {sorted(unknown)}")
-        other_briefs = [dict(b, en=data["briefing"].get((b["block"], b["offset"]), {}).get("text", b.get("en")))
-                        for b in briefs]
+        other_briefs = [dict(b) for b in briefs]
+        for b in other_briefs:
+            text = data["briefing"].get((b["block"], b["offset"]), {}).get("text")
+            if text is not None:
+                b.update(en=text, face=fonts[code][2], fallback=(b.get("en"), brief))
         pos, bstats, _ = apply_briefings(rom, jp, other_briefs, chars, brief, ext, pos, records[code],
-                                         tables=brief_tables)
+                                         tables=brief_tables, rejected=rejected if code == "zh" else None)
         more_stats.append(f"{code}: text {stats}; briefings {', '.join(bstats)}")
     pos, gfx_stats = apply_graphics(rom, jp, graphics, game_glyphs, pos, lang,
-                                    [(records[c], d["graphics"]) for c, d in more.items()])   # tile pictures, no HD text
-    name_stats = apply_names(rom, jp, tables, chars, lang, [(c, records[c], d["names"]) for c, d in more.items()])
+                                    [(records[c], d["graphics"], fonts[c][3]) for c, d in more.items()])   # tile pictures, no HD text
+    name_stats = apply_names(rom, jp, tables, chars, lang, [(c, records[c], d["names"]) for c, d in more.items() if c != "zh"])
+    # Chinese names are drawn by the program; here they are only checked against the tables
+    han_names, wrong = hantext.names(rom, jp, tables, more["zh"]["names"], chars)
+    rejected += wrong
     pos, lang_stats = apply_language(rom, jp, strings, glyphs, small, ext, pos, records,
-                                     {c: (more_strings[c], d["port"]) for c, d in more.items()})
+                                     {c: (more_strings[c], d["port"], *fonts[c][:2]) for c, d in more.items()}, rejected)
     assert pos <= TEXT_END, f"text area full: up to ${pos:06X}"
     ext_glyphs = EXT_GLYPHS
     rom[ROUTINE + EXT_BASE_OPERAND:ROUTINE + EXT_BASE_OPERAND + 4] = ext_glyphs.to_bytes(4, "big")
@@ -1032,7 +1144,7 @@ def main():
     for i, (a, b) in enumerate(table):
         rom[TABLE + 8 * i:TABLE + 8 * i + 8] = a.to_bytes(4, "big") + b.to_bytes(4, "big")
     rom[TABLE + 8 * len(table):TABLE + 8 * len(table) + 4] = bytes(4)
-    assert ext_glyphs + len(ext) * 32 <= ROM_SIZE, f"glyph area full: {len(ext)} glyphs from ${ext_glyphs:06X}"
+    assert ext_glyphs + len(ext) * 32 <= EXT_END, f"glyph area full: {len(ext)} glyphs from ${ext_glyphs:06X}"
     for cell, n in ext.items():
         rom[ext_glyphs + n * 32:ext_glyphs + n * 32 + 32] = cell
 
@@ -1053,6 +1165,12 @@ def main():
     print("language: " + lang_stats)
     for line in more_stats:
         print(line)
+    print(f"zh names drawn by the program: {len(han_names)}")
+    print(f"space: text ${pos - STRINGS:X} of ${TEXT_END - STRINGS:X}, glyphs {len(ext)} of {(EXT_END - ext_glyphs) // 32}, "
+          f"redirect table {len(table)} of {(VICTORY - TABLE) // 8 - 1}")
+    print(f"zh rejected: {len(rejected)}")
+    for line in rejected:
+        print("  rejected: " + line)
 
 
 if __name__ == "__main__":

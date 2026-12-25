@@ -1,5 +1,5 @@
 /*
- * ad_lang.c – language switch of the translated ROM (variant tr): English, German, French, Spanish, Japanese.
+ * ad_lang.c – language switch of the translated ROM (variant tr): English, German, French, Spanish, Chinese, Japanese.
  *
  * The ROM as built is English. The translation build (tools/translate_rom.py, "Language block")
  * leaves, for every other language, a list of records: the bytes that differ from the English
@@ -15,10 +15,11 @@
  * is loaded).
  *
  * The choice is kept in ad-port.ini in the data folder (GENESIS_USER_DIR, else the working
- * directory); AD_LANG=en|de|fr|es|jp overrides it at start. The file holds the port's other
+ * directory); AD_LANG=en|de|fr|es|zh|jp overrides it at start, AD_LANG_DEFAULT is used until one is
+ * chosen (the Chinese package sets it). The file holds the port's other
  * choices too ("key = value" lines; ad_port_setting / ad_port_store).
  *
- * Until a language is chosen in the menu, the system's languages decide (SDL_GetPreferredLocales:
+ * Without either, the system's languages decide (SDL_GetPreferredLocales:
  * Windows display languages, macOS preferred languages, in their order): the first one the block
  * has, else English. Not stored, so it follows a change of the system language.
  */
@@ -79,20 +80,20 @@ static int language_of(const char *code)
 }
 
 /* ---- ad-port.ini: "key = value" lines, read once, written whole on every change ---- */
-#define AD_PORT_KEYS 8
-static struct { char key[24], value[16]; } s_port[AD_PORT_KEYS];
+#define AD_PORT_KEYS 64                         /* more than there are settings (41): a full table drops new ones */
+static struct { char key[32], value[16]; } s_port[AD_PORT_KEYS];     /* longest: destroyers_fire_after_moving */
 static int s_port_n, s_port_read;
 
 static void port_read(void)
 {
-    char path[1024], line[128], key[24], value[16];
+    char path[1024], line[128], key[32], value[16];
     if (s_port_read) return;
     s_port_read = 1;
     config_path(path, sizeof path);
     FILE *f = fopen(path, "r");
     if (!f) return;
     while (fgets(line, sizeof line, f) && s_port_n < AD_PORT_KEYS)
-        if (line[0] != '#' && sscanf(line, " %23[a-z_] = %15s", key, value) == 2) {
+        if (line[0] != '#' && sscanf(line, " %31[a-z_] = %15s", key, value) == 2) {
             snprintf(s_port[s_port_n].key, sizeof s_port[0].key, "%s", key);
             snprintf(s_port[s_port_n].value, sizeof s_port[0].value, "%s", value);
             s_port_n++;
@@ -124,7 +125,7 @@ void ad_port_store(const char *key, const char *value)
     config_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "[ADS] cannot write %s\n", path); return; }
-    fprintf(f, "# Advanced Daisenryaku port: choices kept between launches\n");
+    fprintf(f, "# Advanced Daisenryaku HD CN: choices kept between launches\n");
     for (int k = 0; k < s_port_n; k++) fprintf(f, "%s = %s\n", s_port[k].key, s_port[k].value);
     fclose(f);
 }
@@ -176,6 +177,10 @@ static const uint8_t *name_in(int l, uint32_t addr, const uint8_t **en)
 static void rename_ram_names(void)
 {
     static const struct { uint32_t start, size; } areas[2] = { { 0xC800u, 0x200u }, { 0xCC00u, 0x100u } };
+    static uint8_t seen[2][0x200];
+    static int seen_lang = -1;
+    if (seen_lang == s_cur && !memcmp(seen[0], &g_ram[areas[0].start], areas[0].size) && !memcmp(seen[1], &g_ram[areas[1].start], areas[1].size))
+        return;
     for (int a = 0; a < 2; a++) {
         uint8_t *p = &g_ram[areas[a].start];
         for (uint32_t o = 0; o + AD_LANG_NAME_LEN <= areas[a].size; o++) {
@@ -195,7 +200,9 @@ static void rename_ram_names(void)
                 }
             }
         }
+        memcpy(seen[a], p, areas[a].size);
     }
+    seen_lang = s_cur;
 }
 
 static void apply(int lang)
@@ -271,16 +278,20 @@ static void init(void)
     s_langs = n;
     s_available = 1;
 
-    const char *e = getenv("AD_LANG");
+    const char *e = getenv("AD_LANG"), *d = getenv("AD_LANG_DEFAULT");
     int lang;
     if (e && *e)                          lang = language_of(e);
     else if (ad_port_setting("language")) lang = stored_language();
+    else if (d && *d)                     lang = language_of(d);
     else {
         lang = system_language();
         fprintf(stderr, "[ADS] Language from the system: %s\n", s_lang[lang].code);
     }
     if (lang) apply(lang);
 }
+
+/* Code of the language in use ("en" when the ROM has no block). */
+const char *ad_lang_code(void) { init(); return s_available ? s_lang[s_cur].code : "en"; }
 
 /* 1 when the ROM carries the language block (variant tr). */
 int ad_lang_available(void) { init(); return s_available; }

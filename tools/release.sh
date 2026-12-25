@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Mac app for players: build/release/Advanced Daisenryaku.app and a zip of it.
+# Build the Mac app for players: build/release/Advanced Daisenryaku HD CN.app and a zip of it.
 #   tools/release.sh [--no-hd] [--no-test] [--version X.Y.Z]
 # Variant tr only (our translation). The app contains no ROM: it carries a BPS patch from the JP
 # ROM to the translated one and applies it on the player's Mac (release/macos/launcher.c).
@@ -8,7 +8,7 @@
 #   --no-hd     leave out the HD text/tile pack (build/hd/pack.bin)
 #   --no-test   skip the smoke test (start of the finished app for 600 frames in a scratch folder)
 #   --version   version shown in Finder (default: project(VERSION) in recomp/CMakeLists.txt)
-# Environment: BUNDLE_ID (default io.github.hexporter.advanced-daisenryaku), CODESIGN_IDENTITY (default "-",
+# Environment: BUNDLE_ID (default io.github.saintzou86-code.advanced-daisenryaku-hd-cn), CODESIGN_IDENTITY (default "-",
 # ad hoc). Docs: docs/notes/release.md
 set -euo pipefail
 
@@ -35,8 +35,8 @@ done
 build=$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo unknown)
 case "$build" in *-dirty) echo "NOTE: uncommitted changes – the build is marked '$build'." ;; esac
 
-APP_NAME="Advanced Daisenryaku"
-BUNDLE_ID=${BUNDLE_ID:-io.github.hexporter.advanced-daisenryaku}
+APP_NAME="Advanced Daisenryaku HD CN"
+BUNDLE_ID=${BUNDLE_ID:-io.github.saintzou86-code.advanced-daisenryaku-hd-cn}
 SIGN=${CODESIGN_IDENTITY:--}
 SRC="$ROOT/release/macos"
 OUT="$ROOT/build/release"
@@ -99,14 +99,18 @@ while read -r lib; do
 done < "$STAGE/bundle-libs.txt"
 
 cp "$STAGE/translation.bps" "$ROOT/recomp/game/settings.ini" "$APP/Contents/Resources/"
-cp "${RECOMPILER_DIR:?}/LICENSE.md" "$APP/Contents/Resources/LICENSE"
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
+cp "$ROOT/NOTICE.md" "$APP/Contents/Resources/NOTICE.txt"
+cp "${RECOMPILER_DIR:?}/LICENSE.md" "$APP/Contents/Resources/segagenesisrecomp-LICENSE.txt"
 cp "$RECOMPILER_DIR/THIRD-PARTY-LICENSES.md" "$APP/Contents/Resources/"
 cp "$RECOMPILER_DIR/PERMISSIONS.md" "$APP/Contents/Resources/PERMISSIONS.txt"
 cp "$ROOT/tools/hd/fonts/OFL.txt" "$APP/Contents/Resources/FONT-LICENSE.txt"
+cp "$ROOT/art/hd/OFL-NotoSansSC.txt" "$APP/Contents/Resources/FONT-LICENSE-NOTO.txt"
 if [ "$hd" = 1 ]; then
     [ -f "$ROOT/build/hd/pack.bin" ] ||
         { echo "HD pack missing: build/hd/pack.bin (tools/hdpack.py build, or --no-hd)"; exit 1; }
     cp "$ROOT/build/hd/pack.bin" "$APP/Contents/Resources/pack.bin"
+    [ ! -f "$ROOT/build/hd/art.bin" ] || cp "$ROOT/build/hd/art.bin" "$APP/Contents/Resources/art.bin"
 fi
 # App icon: release/macos/AppIcon.iconset (tools/make_icon.ps1 -Mac) → AppIcon.icns with iconutil;
 # a ready AppIcon.icns in release/macos/ is used as it is.
@@ -180,7 +184,7 @@ if [ "$test" = 1 ]; then
     rm -rf "$scratch"
 fi
 
-zip="$OUT/AdvancedDaisenryaku-$version-mac-arm64.zip"
+zip="$OUT/AD-HD-CN-v$version-mac-arm64.zip"
 [ -f "$zip" ] && rm -f "$zip"
 ditto -c -k --keepParent "$APP" "$zip"
 echo

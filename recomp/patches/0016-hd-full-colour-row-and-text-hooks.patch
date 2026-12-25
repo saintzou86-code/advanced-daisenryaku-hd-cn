@@ -1,0 +1,276 @@
+diff --git a/runner/main.c b/runner/main.c
+index 9c94922..d1721d9 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -3687,6 +3687,7 @@ session_begin:;
+                  * the [CHIP-TRACE] FM/PSG register-write stream, coincidentally
+                  * so the two snapshots line up for native-vs-oracle A/B. */
+                 if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat && s_hd_available) {
++                    if (g_hd_toggle_hook) { g_hd_toggle_hook(); continue; }
+                     s_hd_on = !s_hd_on;
+                     fprintf(stderr, "[HD] %s\n", s_hd_on ? "on" : "off (original graphics)");
+                     continue;
+@@ -3774,7 +3775,7 @@ session_begin:;
+             { double req = g_game_ff_request;
+               if (req > ff_max) req = ff_max;
+               if (req > ff_speed) ff_speed = req; }
+-            if (turbo || runtime_measure_frames) ff_speed = 1.0;
++            if ((turbo && g_game_ff_request <= 1.0) || runtime_measure_frames) ff_speed = 1.0;
+ #if GENESIS_HAS_RECOMP_NET
+             if (genesis_netplay_active()) ff_speed = 1.0;
+ #endif
+diff --git a/runner/video/genesis_machine.c b/runner/video/genesis_machine.c
+index 6d35e4b..7376e54 100644
+--- a/runner/video/genesis_machine.c
++++ b/runner/video/genesis_machine.c
+@@ -528,6 +528,11 @@ void genesis_hd_set_margin_argb_hook(GenesisHdMarginArgbHook hook, void *user)
+     s_hd_margin_argb = hook; s_hd_margin_argb_user = user;
+ }
+ 
++static GenesisHdRowHook s_hd_row_hook;
++static void *s_hd_row_user;
++void (*g_hd_toggle_hook)(void);
++void genesis_hd_set_row_hook(GenesisHdRowHook hook, void *user) { s_hd_row_hook = hook; s_hd_row_user = user; }
++
+ /* One raster row of the HD frame (scale S rows) after the 1x row is ready. */
+ static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x)
+ {
+@@ -537,6 +542,7 @@ static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x)
+     int moff = gvdp_hd_margin() * S;                    /* side margins, black unless drawn */
+     int w = gvdp_render_scanline_hd(vdp, line, hidx, GENESIS_HD_STRIDE);
+     int margins_drawn = w && gvdp_hd_margin_drawn();
++    int supported = w != 0;
+     if (!w) {   /* unsupported mode: repeat the 1x row */
+         w = width1x * S;
+         if (w + 2 * moff > GENESIS_HD_STRIDE) { moff = 0; if (w > GENESIS_HD_STRIDE) w = GENESIS_HD_STRIDE; }
+@@ -547,12 +553,15 @@ static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x)
+     for (int r = 0; r < S; r++) {
+         uint32_t *dst = g_hd_frame + (size_t)(line * S + r) * GENESIS_HD_STRIDE;
+         const uint8_t *src = hidx + r * GENESIS_HD_STRIDE;
+-        for (int x = 0; x < w; x++) dst[x] = s_cram_argb[src[x]];
++        if (!supported || !gvdp_hd_row_hidden(r))
++            for (int x = 0; x < w; x++) dst[x] = s_cram_argb[src[x]];
+         if (moff && !margins_drawn) {
+             for (int x = 0; x < moff; x++) dst[x] = dst[w - 1 - x] = 0xFF000000u;
+             if (s_hd_margin_argb)
+                 s_hd_margin_argb(s_hd_margin_argb_user, vdp, line, r, S, moff, dst, dst + w - moff);
+         }
++        if (s_hd_row_hook && supported)
++            s_hd_row_hook(s_hd_row_user, vdp, line, r, S, w, moff, gvdp_hd_sprite_row(r), dst);
+     }
+     g_hd_frame_w = w;
+     g_hd_frame_h = (line + 1) * S;
+diff --git a/runner/video/genesis_machine.h b/runner/video/genesis_machine.h
+index 46d4558..d5d02e5 100644
+--- a/runner/video/genesis_machine.h
++++ b/runner/video/genesis_machine.h
+@@ -105,4 +105,14 @@ typedef void (*GenesisHdMarginArgbHook)(void *user, const GVDP *v, int line, int
+                                         int px, uint32_t *left, uint32_t *right);
+ void genesis_hd_set_margin_argb_hook(GenesisHdMarginArgbHook hook, void *user);
+ 
++/* Full-colour art over the finished HD row `sub` (0..scale-1) of raster line `line`: row holds
++ * width ARGB pixels, the picture starts at column `margin`. sprite marks the picture's columns
++ * covered by a sprite, so art can go below menus. Called last, only in modes the HD renderer
++ * supports. */
++typedef void (*GenesisHdRowHook)(void *user, const GVDP *vdp, int line, int sub, int scale,
++                                 int width, int margin, const uint8_t *sprite, uint32_t *row);
++void genesis_hd_set_row_hook(GenesisHdRowHook hook, void *user);
++/* F10: when set, the game decides what the key shows; the HD frame itself stays on. */
++extern void (*g_hd_toggle_hook)(void);
++
+ #endif /* GENESIS_MACHINE_H */
+diff --git a/runner/video/genesis_vdp.c b/runner/video/genesis_vdp.c
+index 6b0f1d6..feb7d96 100644
+--- a/runner/video/genesis_vdp.c
++++ b/runner/video/genesis_vdp.c
+@@ -1416,10 +1416,37 @@ typedef struct HdTileCache {
+     const HdEntry *entry;
+     uint8_t lo, hi, valid;
+     int16_t base;                     /* first tile of the resolved 16x16 cell, -1 */
++    uint8_t smoothed;                 /* smooth[] below is made for this pattern */
+     uint32_t stamp;
+ } HdTileCache;
+ static HdTileCache s_hd_cache[2048];
+ static uint32_t    s_hd_stamp = 1;
++static uint8_t     s_hd_smooth[2048][32 * 32];
++static int         s_hd_smooth_on;
++void gvdp_hd_set_smooth(int on) { s_hd_smooth_on = on != 0; }
++
++/* Scale2x inside one tile, twice: 8x8 -> 32x32 palette indices. */
++static void hd_smooth_tile(const uint8_t *pattern, uint8_t *out)
++{
++    uint8_t src[32 * 32], dst[32 * 32];
++    for (int i = 0; i < 64; i++) src[i] = (i & 1) ? pattern[i >> 1] & 15u : pattern[i >> 1] >> 4;
++    for (int n = 8; n < 32; n *= 2) {
++        for (int y = 0; y < n; y++)
++            for (int x = 0; x < n; x++) {
++                uint8_t c = src[y * n + x];
++                uint8_t u = y ? src[(y - 1) * n + x] : c, d = y < n - 1 ? src[(y + 1) * n + x] : c;
++                uint8_t l = x ? src[y * n + x - 1] : c, r = x < n - 1 ? src[y * n + x + 1] : c;
++                uint8_t *o = dst + (size_t)(y * 2) * (size_t)(n * 2) + x * 2;
++                int edge = u != d && l != r;
++                o[0] = edge && l == u ? l : c;
++                o[1] = edge && u == r ? r : c;
++                o[n * 2] = edge && l == d ? l : c;
++                o[n * 2 + 1] = edge && d == r ? r : c;
++            }
++        memcpy(src, dst, (size_t)(n * 2) * (size_t)(n * 2));
++    }
++    memcpy(out, src, 32 * 32);
++}
+ 
+ static uint64_t hd_hash(unsigned kind, const uint8_t *key, unsigned len)
+ {
+@@ -1558,6 +1585,7 @@ static const HdTileCache *hd_resolve(const GVDP *v, unsigned ti)
+     memcpy(c->pattern, p, bytes);
+     c->valid = 1;
+     c->base = -1;
++    c->smoothed = 0;
+     const uint8_t *own = &v->vram[ti * 32u];
+     c->entry = hd_find(0, own);
+     if (c->entry) return c;
+@@ -1611,6 +1639,11 @@ static inline unsigned hd_texel_e(const GVDP *v, const HdEntry *e, unsigned lo,
+         if (e->kind) return ((e->texels[i >> 3] >> (7u - (i & 7u))) & 1u) ? hi : lo;
+         return e->texels[i] & 15u;
+     }
++    if (s_hd_smooth_on && S == 4) {                      /* hd_resolve(ti) ran for this line */
++        HdTileCache *c = &s_hd_cache[ti & 2047u];
++        if (!c->smoothed) { hd_smooth_tile(&v->vram[(ti & 2047u) * 32u], s_hd_smooth[ti & 2047u]); c->smoothed = 1; }
++        return s_hd_smooth[ti & 2047u][w * 32u + u];
++    }
+     unsigned x = u / S, y = w / S;
+     uint8_t b = v->vram[(uint16_t)((ti & 2047u) * 32u + y * 4u + (x >> 1))];
+     return (x & 1) ? (b & 15u) : (b >> 4);
+@@ -1715,26 +1748,32 @@ static void hd_plane(const GVDP *v, uint8_t rows[][GVDP_HD_MAXW], unsigned S,
+     int py = py_src & (hpx - 1);
+     int fy = py & 7;
+     uint16_t row_base = (uint16_t)(base + (py >> 3) * wt * 2);
+-    for (int x = x0; x < x1; x++) {
+-        int px = (x - scroll_x) & (wpx - 1);
++    unsigned side = 8u * S;
++    for (int x = x0; x < x1;) {                          /* one tile at a time */
++        int px = (x - scroll_x) & (wpx - 1), fx = px & 7, n = 8 - fx;
++        if (n > x1 - x) n = x1 - x;
+         uint16_t e = vram_read_word(v, (uint16_t)(row_base + (px >> 3) * 2));
+-        unsigned ti = e & 0x7FFu;
+-        unsigned fx = (unsigned)px & 7u;
++        unsigned ti = e & 0x7FFu, first = (unsigned)fx * S, count = (unsigned)n * S;
+         int hf = (e & 0x0800) != 0, vf = (e & 0x1000) != 0;
+         uint8_t attr = (uint8_t)(((e >> 9) & 0x30) | ((e >> 8) & 0x80));
+         const HdTileCache *c = hd_resolve(v, ti);
+-        unsigned side = 8u * S;
++        const HdEntry *he = c->entry;
+         for (unsigned sy = 0; sy < S; sy++) {
+             unsigned w = (unsigned)fy * S + sy;
+             if (vf) w = side - 1u - w;
+             uint8_t *out = &rows[sy][(unsigned)x * S];
+-            for (unsigned sx = 0; sx < S; sx++) {
+-                unsigned u = fx * S + sx;
+-                if (hf) u = side - 1u - u;
+-                unsigned nib = hd_texel(v, c, ti, u, w, S);
+-                out[sx] = (uint8_t)(attr | nib | (nib ? 0x40 : 0));
++            const uint8_t *src = NULL;
++            if (!he && s_hd_smooth_on && S == 4) {
++                hd_texel(v, c, ti, 0, w, S);             /* makes the smoothed tile */
++                src = s_hd_smooth[ti] + w * 32u;
++            } else if (he && he->kind == 0 && he->scale == S) src = he->texels + w * side;
++            for (unsigned i = 0; i < count; i++) {
++                unsigned u = hf ? side - 1u - first - i : first + i;
++                unsigned nib = src ? src[u] & 15u : hd_texel(v, c, ti, u, w, S);
++                out[i] = (uint8_t)(attr | nib | (nib ? 0x40 : 0));
+             }
+         }
++        x += n;
+     }
+ }
+ 
+@@ -1776,6 +1815,21 @@ static uint8_t s_hd_ss[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+ static uint8_t s_hd_sl[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+ static uint8_t s_hd_drawn[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+ 
++static int (*s_hd_covered)(int line);
++static uint8_t s_hd_hidden[GVDP_HD_MAX_SCALE];
++int gvdp_hd_row_hidden(int sub) { return s_hd_hidden[sub & (GVDP_HD_MAX_SCALE - 1)]; }
++void gvdp_hd_set_covered_hook(int (*covered)(int line)) { s_hd_covered = covered; }
++static GvdpHdTextHook s_hd_text_hook;
++static void          *s_hd_text_user;
++void gvdp_hd_set_text_hook(GvdpHdTextHook hook, void *user) { s_hd_text_hook = hook; s_hd_text_user = user; }
++const uint8_t *gvdp_hd_sprite_row(int sub) { return s_hd_so[sub & (GVDP_HD_MAX_SCALE - 1)]; }
++const uint8_t *gvdp_hd_shape(const uint8_t mask[8], int *scale)
++{
++    const HdEntry *e = hd_find(1, mask);
++    if (scale) *scale = e ? e->scale : 0;
++    return e ? e->texels : NULL;
++}
++
+ /* Sprites of one raster line at scale S: same selection, limits and masking as
+  * sprite_render_line, without touching the status flags. */
+ static void hd_sprites(const GVDP *v, int line, unsigned S, int w)
+@@ -1874,8 +1928,10 @@ int gvdp_render_scanline_hd(GVDP *v, int line, uint8_t *out, int stride)
+     int moff = s_hd_margin * (int)S;                    /* margin columns on each side */
+     uint8_t backdrop = (uint8_t)(REG_BACKDROP(v) & 0x3F);
+     s_hd_margin_was_drawn = 0;
++    memset(s_hd_hidden, 0, sizeof s_hd_hidden);
+     if (!gvdp_display_enabled(v)) {
+         for (unsigned r = 0; r < S; r++) {
++            memset(s_hd_so[r], 0, (size_t)total);
+             memset(out + r * (unsigned)stride, backdrop, (size_t)(total + 2 * moff));
+         }
+         return total + 2 * moff;
+@@ -1900,7 +1956,9 @@ int gvdp_render_scanline_hd(GVDP *v, int line, uint8_t *out, int stride)
+     int vertical = (wy & 0x80) ? line >= window_y : line < window_y;
+ 
+     /* Spans of 16 columns (2-cell vscroll granularity), split at the window edge. */
+-    for (int x = 0; x < w;) {
++    int covered = s_hd_covered && line > 0 && s_hd_covered(line);
++    if (covered) for (unsigned r = 0; r < S; r++) { memset(s_hd_a[r], 0, (size_t)total); memset(s_hd_b[r], 0, (size_t)total); }
++    for (int x = covered ? w : 0; x < w;) {
+         int boundary = ((x >> 4) + 1) * 16;
+         if (boundary > w) boundary = w;
+         if (window_x > x && window_x < boundary) boundary = window_x;
+@@ -1921,10 +1979,15 @@ int gvdp_render_scanline_hd(GVDP *v, int line, uint8_t *out, int stride)
+     if (s_hd_layer_hook)
+         s_hd_layer_hook(s_hd_hook_user, v, line, S, w, &s_hd_a[0][0], &s_hd_b[0][0], GVDP_HD_MAXW);
+     hd_sprites(v, line, S, w);
++    if (s_hd_text_hook)
++        s_hd_text_hook(s_hd_text_user, v, line, S, w, &s_hd_a[0][0], &s_hd_b[0][0],
++                       &s_hd_si[0][0], &s_hd_so[0][0], GVDP_HD_MAXW);
+     int sh_mode = MODE4_SHI(v) != 0;
+-    for (unsigned r = 0; r < S; r++)
++    for (unsigned r = 0; r < S; r++) {
++        if (covered && !memchr(s_hd_so[r], 1, (size_t)total)) { s_hd_hidden[r] = 1; continue; }
+         gvdp_compose_span(out + r * (unsigned)stride + moff, s_hd_a[r], s_hd_b[r], s_hd_si[r],
+                           s_hd_so[r], s_hd_sh[r], s_hd_ss[r], s_hd_sl[r], total, backdrop, sh_mode);
++    }
+     if (moff) {
+         int drawn = 0;
+         if (s_hd_margin_hook) {
+diff --git a/runner/video/genesis_vdp.h b/runner/video/genesis_vdp.h
+index 3e0d1f6..232212f 100644
+--- a/runner/video/genesis_vdp.h
++++ b/runner/video/genesis_vdp.h
+@@ -333,6 +333,24 @@ typedef void (*GvdpHdLayerHook)(void *user, const GVDP *v, int line, unsigned sc
+                                 uint8_t *a, uint8_t *b, int row_stride);
+ void     gvdp_hd_set_hooks(GvdpHdLayerHook layers, GvdpHdSpriteHook sprite, void *user);
+ 
++/* Called per HD line once the sprites are sampled, before composition: planes a/b as in the
++ * layer hook, sprite colour (palette<<4 | colour) and sprite opacity, scale rows each. The hook
++ * may rewrite them (e.g. text the tiles cannot hold). */
++typedef void (*GvdpHdTextHook)(void *user, const GVDP *v, int line, unsigned scale, int width,
++                               uint8_t *a, uint8_t *b, uint8_t *sprite, uint8_t *opaque, int row_stride);
++void     gvdp_hd_set_text_hook(GvdpHdTextHook hook, void *user);
++/* Sprite opacity of row `sub` of the HD line rendered last (width * scale bytes). */
++const uint8_t *gvdp_hd_sprite_row(int sub);
++/* 1 = row `sub` of the last HD line is covered by the game's art and has no sprite: not composed. */
++int      gvdp_hd_row_hidden(int sub);
++/* The pack's drawing of a two-colour 8x8 shape: (8*scale)^2 bits, MSB first; NULL = none. */
++const uint8_t *gvdp_hd_shape(const uint8_t mask[8], int *scale);
++/* Lines whose planes the game covers completely: non-zero = planes A/B are not sampled (left
++ * empty; the layer hook still runs). Asked once per HD line. */
++void     gvdp_hd_set_covered_hook(int (*covered)(int line));
++/* Tiles without an entry: 1 = edges smoothed inside the tile (scale 4), 0 = plain enlargement. */
++void     gvdp_hd_set_smooth(int on);
++
+ /* Side margins of the HD frame: `px` extra screen pixels (1x) left and right of
+  * the picture, 0 = none (default), at most GVDP_HD_MAX_MARGIN. With a margin,
+  * gvdp_render_scanline_hd returns rows of (width + 2*px) * scale indices with the

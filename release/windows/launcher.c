@@ -1,5 +1,5 @@
-/* Launcher of the Windows build ("Advanced Daisenryaku.exe" next to ADRecomp.exe); built by
- * recomp/CMakeLists.txt (target ADLauncher, Windows only) and packaged by tools/release_windows.sh.
+/* Launcher of the Windows build ("Advanced Daisenryaku HD CN.exe" next to ADRecomp.exe); built by
+ * recomp/CMakeLists.txt (target ADLauncher, Windows only) and packaged by tools/package.ps1.
  *
  * Same job as the Mac launcher (release/macos/launcher.c): the folder ships without a ROM. On the
  * first start the player picks their own dump of the Japanese cartridge; the launcher applies
@@ -7,12 +7,15 @@
  * ADRecomp.exe with that folder as the place for save games and settings, waits for it and
  * returns its exit code.
  *
- *   data folder  %APPDATA%\Advanced Daisenryaku   (AD_USER_DIR overrides)
+ *   data folder  %APPDATA%\Advanced Daisenryaku HD CN   (AD_USER_DIR overrides); upstream's version has a
+ *                folder of its own name, so both can be installed side by side
+ *   language     Chinese until the player chooses another one in the game (AD_LANG_DEFAULT)
  *   AD_ROM       path of the JP ROM, instead of the file dialog (tests)
  *   arguments    are passed on to the game (e.g. --max-frames 600)
  *
  * Paths are UTF-8 throughout: the executables carry a manifest with the UTF-8 code page
- * (release/windows/utf8.manifest), so the A functions and fopen take UTF-8.
+ * (release/windows/utf8.manifest), so the A functions and fopen take UTF-8. What the player reads goes
+ * through the UTF-16 functions, so it is right without the manifest too.
  * A GUI program (no console window). Without a console the output of launcher and game goes to
  * run.log in the data folder.
  *
@@ -26,34 +29,54 @@
 #include <io.h>
 #include <sys/stat.h>
 
-#define APP_NAME   "Advanced Daisenryaku"
+#define APP_NAME   "Advanced Daisenryaku HD CN"
+#define APP_TITLE  L"大战略：德意志闪电战 高清中文版"
 #define ROM_NAME   "ad-tr.md"          /* the save game is named after it: ad-tr.srm */
-#define ROM_WANTED "Advanced Daisenryaku - Deutsch Dengeki Sakusen (Japan, Rev A)"
+#define ROM_WANTED "Advanced Daisenryaku - Deutsch Dengeki Sakusen (Japan) (Rev A)"
 
 /* ---- Dialogs -------------------------------------------------------------------------------- */
 
-/* OK/Cancel box; returns 1 for OK. Button labels are Windows' own (OK, Cancel). */
+/* OK/Cancel box; returns 1 for OK. Button labels are Windows' own (确定, 取消). */
 static int alert(const char *message, int with_cancel)
 {
+    static WCHAR text[2048];
     fprintf(stderr, "[launcher] %s\n", message);
     fflush(stderr);
     if (getenv("AD_ROM")) return 0;                     /* tests: never wait for a click */
+    if (!MultiByteToWideChar(CP_UTF8, 0, message, -1, text, sizeof text / sizeof *text)) return 0;
     UINT type = (with_cancel ? MB_OKCANCEL : MB_OK) | MB_ICONINFORMATION | MB_SETFOREGROUND;
-    return MessageBoxA(NULL, message, APP_NAME, type) == IDOK;
+    return MessageBoxW(NULL, text, APP_TITLE, type) == IDOK;
 }
 
 static int pick_rom(char *out, size_t max)
 {
-    OPENFILENAMEA ofn;
+    static WCHAR path[RP_PATH_MAX];
+    OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);
     out[0] = 0;
+    path[0] = 0;
     ofn.lStructSize = sizeof ofn;
-    ofn.lpstrFilter = "Mega Drive ROM (*.md;*.bin;*.gen;*.smd)\0*.md;*.bin;*.gen;*.smd\0All files\0*.*\0";
-    ofn.lpstrFile = out;
-    ofn.nMaxFile = (DWORD)max;
-    ofn.lpstrTitle = "Select your ROM of " ROM_WANTED;
+    ofn.lpstrFilter = L"Mega Drive ROM (*.md;*.bin;*.gen)\0*.md;*.bin;*.gen\0所有文件\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = RP_PATH_MAX;
+    ofn.lpstrTitle = L"选择日版 Rev A 的 ROM 文件";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    return GetOpenFileNameA(&ofn) && out[0];
+    return GetOpenFileNameW(&ofn) && WideCharToMultiByte(CP_UTF8, 0, path, -1, out, (int)max, NULL, NULL) > 1;
+}
+
+/* What was picked and what is needed: size and CRC32 of both. */
+static void wrong_rom(char *msg, size_t max, const char *path, const Bps *b)
+{
+    size_t len = 0;
+    uint8_t *rom = read_file(path, &len, 64u << 20);
+    char is[160] = "无法读取这个文件，或者文件过大。";
+    if (rom) snprintf(is, sizeof is, "选择的文件：%u 字节，CRC32 %08X", (unsigned)len, (unsigned)crc32_of(rom, len));
+    free(rom);
+    snprintf(msg, max,
+        "这不是所需的 ROM。\n\n"
+        "需要：" ROM_WANTED "\n%u 字节，CRC32 %08X\n\n%s\n\n"
+        "请使用未压缩的 .md 或 .bin 文件。压缩包要先解压；其他版本或已经打过补丁的 ROM 不能使用。",
+        (unsigned)b->source_size, (unsigned)b->source_crc, is);
 }
 
 /* ---- Files ---------------------------------------------------------------------------------- */
@@ -125,7 +148,7 @@ int main(int argc, char **argv)
     else if (is_absolute(appdata)) snprintf(data, sizeof data, "%s\\" APP_NAME, appdata);
     else return 1;
     if (!mkdirs(data)) {
-        alert("The data folder could not be created.", 0);
+        alert("无法创建数据文件夹：%APPDATA%\\" APP_NAME, 0);
         return 1;
     }
 
@@ -145,7 +168,7 @@ int main(int argc, char **argv)
     uint8_t *patch = read_file(path, &patch_len, 16u << 20);
     Bps b;
     if (!patch || !bps_open(&b, patch, patch_len)) {
-        alert("The game folder is damaged (translation patch missing). Please download it again.", 0);
+        alert("游戏文件夹不完整：缺少 translation.bps，或文件已损坏。请重新解压整个压缩包。", 0);
         return 1;
     }
 
@@ -158,7 +181,12 @@ int main(int argc, char **argv)
         const char *env_rom = getenv("AD_ROM");
         if (env_rom && *env_rom) {
             done = patch_from(env_rom, patch, patch_len, rom);
-            if (done != 1) { fprintf(stderr, "[launcher] AD_ROM is not usable: %s\n", env_rom); return 1; }
+            if (done != 1) {
+                char msg[1024];
+                wrong_rom(msg, sizeof msg, env_rom, &b);
+                alert(done < 0 ? "AD_ROM: the ROM could not be prepared" : msg, 0);
+                return 1;
+            }
             snprintf(source, sizeof source, "%s", env_rom);
         } else {
             FILE *f = fopen(source_note, "r");
@@ -169,24 +197,22 @@ int main(int argc, char **argv)
                 if (source[0]) done = patch_from(source, patch, patch_len, rom) == 1;
             }
             if (!done && !alert(
-                    "This game needs your own ROM file of the Japanese Mega Drive game\n"
-                    ROM_WANTED ".\n\n"
-                    "It is asked for once. The English translation is applied to a copy in the "
-                    "game's data folder; your file is not changed.\n\nOK: select the ROM file.", 1))
+                    "本程序不含游戏 ROM，需要你自备日版卡带的 ROM 文件：\n"
+                    ROM_WANTED "\n1,048,576 字节，CRC32 E0D5E18A，未压缩的 .md 或 .bin\n\n"
+                    "只需选择一次。程序会在数据文件夹里生成一份打好补丁的副本，不会修改你的文件。\n\n"
+                    "点击“确定”（OK）选择 ROM 文件。", 1))
                 return 0;
             while (!done) {
                 if (!pick_rom(source, sizeof source)) return 0;      /* cancelled */
                 int rc = patch_from(source, patch, patch_len, rom);
                 if (rc == 1) { done = 1; break; }
                 if (rc < 0) {
-                    alert("The ROM could not be prepared (data folder not writable?).", 0);
+                    alert("无法生成打好补丁的 ROM。请检查磁盘空间，以及数据文件夹能否写入。", 0);
                     return 1;
                 }
-                char msg[400];
-                snprintf(msg, sizeof msg,
-                    "This is not the expected ROM.\n\nNeeded: " ROM_WANTED ",\n"
-                    "%u bytes, CRC32 %08X (plain .md/.bin dump, not zipped).\n\nOK: select another file.",
-                    (unsigned)b.source_size, (unsigned)b.source_crc);
+                char msg[1200];
+                wrong_rom(msg, sizeof msg, source, &b);
+                strncat(msg, "\n\n点击“确定”（OK）重新选择。", sizeof msg - strlen(msg) - 1);
                 if (!alert(msg, 1)) return 0;
             }
         }
@@ -212,6 +238,7 @@ int main(int argc, char **argv)
     /* 16:9 as tools/run.sh: side margins of 39 screen px with the HD frame (docs/notes/map.md).
      * Without the HD pack the picture stays 4:3. GENESIS_HD_MARGIN set by the user wins. */
     if (hd && !getenv("GENESIS_HD_MARGIN")) SetEnvironmentVariableA("GENESIS_HD_MARGIN", "39");
+    if (!getenv("AD_LANG_DEFAULT")) SetEnvironmentVariableA("AD_LANG_DEFAULT", "zh");
     if (!SetCurrentDirectoryA(data)) return 1;
 
     char game[RP_PATH_MAX + 64];
@@ -228,7 +255,7 @@ int main(int argc, char **argv)
     memset(&pi, 0, sizeof pi);
     si.cb = sizeof si;
     /* The game gets the launcher's output: run.log without a console, else the console or
-     * whatever the caller redirected to (tools/release_windows.sh's smoke test). */
+     * whatever the caller redirected to (tools/package.ps1's smoke test). */
     HANDLE log = to_log ? (HANDLE)_get_osfhandle(_fileno(stderr)) : INVALID_HANDLE_VALUE;
     HANDLE std[3] = { GetStdHandle(STD_INPUT_HANDLE),
                       to_log ? log : GetStdHandle(STD_OUTPUT_HANDLE),
@@ -245,7 +272,7 @@ int main(int argc, char **argv)
     fflush(NULL);
     if (!CreateProcessA(game, cmd, NULL, NULL, TRUE, flags, NULL, data, &si, &pi)) {
         fprintf(stderr, "[launcher] CreateProcess failed (%lu): %s\n", (unsigned long)GetLastError(), game);
-        alert("The game could not be started (ADRecomp.exe missing?).", 0);
+        alert("无法启动游戏：缺少 ADRecomp.exe，或者它被安全软件拦截。请重新解压整个压缩包。", 0);
         return 1;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);

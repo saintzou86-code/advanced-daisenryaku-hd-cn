@@ -1,0 +1,4 @@
+Noto Sans SC Black and Medium, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+SIL Open Font License 1.1 (OFL-NotoSansSC.txt); source: https://github.com/notofonts/noto-cjk. Used by tools/hd/build_art.py
+for the title and the credits (Black) and the port's own menu (Medium), by tools/hd/typeface.py and tools/hd/hantext.py
+for all Chinese text (Medium). The licence text ships with the release (FONT-LICENSE-NOTO.txt).

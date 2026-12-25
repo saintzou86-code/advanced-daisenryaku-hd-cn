@@ -14,15 +14,19 @@ advance width) also carries the 4x columns (hd) and the space width; `spaced` te
 that the slots already contain the letter spacing. Characters the typeface lacks fall back to
 the game glyph (pixel-scaled in HD).
 
-Rasterizing needs macOS (CoreText via glyphs.swift); results are cached in build/hd/.
+HanFont sets Chinese: one character per 16x16 cell, runs of digits and Latin letters narrow.
+
+Rasterizing: FreeType through Pillow; the Latin fonts are cached in build/hd/.
 """
 import hashlib
 import json
 import os
-import subprocess
+import re
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SWIFT = os.path.join(ROOT, "tools", "hd", "glyphs.swift")
 CACHE = os.path.join(ROOT, "build", "hd")
 SCALE = 4
 RENDER_PX = 160
@@ -33,7 +37,7 @@ THRESHOLD_1X = 80      # at 1x a little lower, so thin strokes do not vanish
 # typefaces – the rendered glyphs end up in the translated ROM and the HD pack, so the typeface
 # must be free to distribute (before: Avenir Next, a system font). The small size (tight boxes,
 # ~4 px per letter in the game's own small font) uses the condensed width of the same family.
-# A face is a font file below tools/hd/fonts/ or the PostScript name of an installed font.
+# A face is a font file below tools/hd/fonts/.
 # Per size: typeface, vertical room (1x rows, inclusive) and the largest cap height (1x px).
 SIZES = {
     "big":   dict(face="NunitoSans-Medium-w94.ttf", top=1, bottom=15, max_cap=13),   # 16x16: menus, captions, briefings
@@ -42,60 +46,70 @@ SIZES = {
 }
 FONTS = os.path.join(ROOT, "tools", "hd", "fonts")
 DESCENDERS = "gjpqy"
-VERSION = 1
+VERSION = 3
 
 _raster = {}
+
+
+def _font(path, px):
+    if (path, px) not in _fonts:
+        _fonts[(path, px)] = ImageFont.truetype(path, px, layout_engine=ImageFont.Layout.BASIC)
+    return _fonts[(path, px)]
+
+
+_fonts = {}
+_missing = {}
+
+
+def has_glyph(font, char):
+    """The face has a glyph of its own for char (not the box for a missing one)."""
+    key = (font.path, font.size)
+    if key not in _missing:
+        _missing[key] = bytes(font.getmask("\uFFFF"))
+    return char == " " or bytes(font.getmask(char)) != _missing[key]
 
 
 def rasterize(face, chars, px=RENDER_PX):
     """char -> (w, h, grey bytes, left, top, advance) at px, or (0, 0, b'', 0, 0, advance) for
     glyphs without ink, or None when the face has no glyph."""
-    todo = [c for c in chars if (face, px, c) not in _raster]
-    if todo:
-        bundled = os.path.join(FONTS, face)
-        r = subprocess.run(["swift", SWIFT, bundled if os.path.exists(bundled) else face, str(px)], input="\n".join(todo) + "\n",
-                           capture_output=True, text=True, check=True)
-        for c, line in zip(todo, r.stdout.splitlines()):
-            f = line.split(" ")
-            if f[2] == "-":
-                _raster[(face, px, c)] = (0, 0, b"", 0.0, 0.0, float(f[5])) if len(f) > 5 else None
-            else:
-                _raster[(face, px, c)] = (int(f[0]), int(f[1]), bytes.fromhex(f[2]),
-                                          float(f[3]), float(f[4]), float(f[5]))
+    font = _font(os.path.join(FONTS, face), px)
+    for c in chars:
+        if (face, px, c) in _raster:
+            continue
+        if not has_glyph(font, c):
+            _raster[(face, px, c)] = None
+            continue
+        adv, pad = font.getlength(c), px
+        im = Image.new("L", (round(adv) + 2 * pad, 3 * px))
+        ImageDraw.Draw(im).text((pad, 2 * px), c, font=font, fill=255, anchor="ls")
+        box = im.getbbox()
+        _raster[(face, px, c)] = ((0, 0, b"", 0.0, 0.0, adv) if box is None else
+                                  (box[2] - box[0], box[3] - box[1], im.crop(box).tobytes(),
+                                   float(box[0] - pad), float(2 * px - box[1]), adv))
     return {c: _raster[(face, px, c)] for c in chars}
+
+
+def _shares(n, m):
+    """m x n matrix: how much of source pixel i (of n) lies in target pixel j (of m), rows sum to 1."""
+    a = np.arange(m)[:, None] * n / m
+    b = a + n / m
+    i = np.arange(n)[None]
+    return np.clip(np.minimum(b, i + 1) - np.maximum(a, i), 0, None) * m / n
 
 
 def resample(src, tw, th, threshold):
     """Area-average grey (w, h, bytes) into tw x th; returns rows of 0/1."""
     w, h, d = src
-    out = []
-    for ty in range(th):
-        y0, y1 = ty * h / th, (ty + 1) * h / th
-        row = []
-        for tx in range(tw):
-            x0, x1 = tx * w / tw, (tx + 1) * w / tw
-            acc = area = 0.0
-            for sy in range(int(y0), min(h, int(y1 + 0.999))):
-                fy = min(y1, sy + 1) - max(y0, sy)
-                if fy <= 0:
-                    continue
-                for sx in range(int(x0), min(w, int(x1 + 0.999))):
-                    fx = min(x1, sx + 1) - max(x0, sx)
-                    if fx <= 0:
-                        continue
-                    acc += d[sy * w + sx] * fx * fy
-                    area += fx * fy
-            row.append(1 if area and acc / area >= threshold else 0)
-        out.append(row)
-    return out
+    a = np.frombuffer(d, np.uint8).reshape(h, w).astype(float)
+    return (_shares(h, th) @ a @ _shares(w, tw).T >= threshold - 1e-6).astype(int).tolist()
 
 
 def metrics(face, size):
     """(scale render px -> 1x px, baseline in 1x rows as float) of a face at a size."""
     sz = SIZES[size]
     g = rasterize(face, ["H"] + list(DESCENDERS))
-    cap = g["H"][4]
-    desc = max(v[1] - v[4] for c, v in g.items() if c != "H" and v and v[1])
+    cap = g["H"][4] + 1                         # a render pixel for the soft edge
+    desc = max(v[1] - v[4] for c, v in g.items() if c != "H" and v and v[1]) + 1
     room = sz["bottom"] + 1 - sz["top"]
     s = min(sz["max_cap"] / cap, room / (cap + desc))
     base = sz["bottom"] + 1 - desc * s          # descenders end on the last row
@@ -240,3 +254,96 @@ def hd_glyph(size, ch, width, centre, face=None, max_width=None):
     x = round(centre * SCALE - tw / 2)
     x = min(max(0, x), width * SCALE - tw) if tw <= width * SCALE else 0
     return draw((w, h, d), x, round(base * SCALE - top * k), width * SCALE, rows, k, THRESHOLD_HD, kx)
+
+
+# ---- Chinese ----
+
+HAN_FILE = os.path.join(ROOT, "art", "hd", "NotoSansSC-Medium.otf")    # SIL OFL 1.1, art/hd/FONT.txt
+HAN_PX = 15                 # em at 1x: a row and a column of the 16 px cell stay free
+LATIN_PX = 14               # digits and Latin letters: at most 8 px each on average
+HAN_THRESHOLDS = (130, 118, 142, 106, 154, 94, 166)     # at 1x; the others tell look-alikes apart (未 末)
+NARROW = re.compile(r"[\x20-\x7E\u00A0-\u00B6\u00B8-\u024F]+")      # what is set narrow (without the middle dot)
+
+
+def han_cells(text):
+    """Number of 16x16 cells text takes: one per character, a narrow run half a cell per character, rounded up."""
+    narrow = [len(m) for m in NARROW.findall(text)]
+    return len(text) - sum(narrow) + sum((n + 1) // 2 for n in narrow)
+
+
+def _columns(im, threshold):
+    """Column masks (bit y = row y) of a grey image."""
+    a = np.asarray(im) >= threshold
+    return [sum(1 << int(y) for y in np.flatnonzero(a[:, x])) for x in range(a.shape[1])]
+
+
+class HanFont(dict):
+    """Sets Chinese text on a grid of 16 px. `layout` returns 1x columns and their 4x columns. Equal
+    1x cells share one glyph of the ROM, and the HD picture is found by the 1x cell, so no two characters
+    may look the same at 1x."""
+    spaced = True
+    space = 8
+    size = "han"
+
+    def __init__(self, chars=()):
+        super().__init__()
+        self._cells, self._seen = {}, {}
+        for char in sorted(set(chars)):
+            if not NARROW.match(char) and char != "\u3000":
+                self._cell(char)
+
+    @staticmethod
+    def _draw(text, width, scale, squeeze=1.0):
+        """text centred on width px (1x) as a grey picture at scale; squeeze < 1: narrower than the face."""
+        latin = bool(NARROW.match(text))
+        font = _font(HAN_FILE, (LATIN_PX if latin else HAN_PX) * scale)
+        im = Image.new("L", (round(width * scale / squeeze), 16 * scale))
+        ImageDraw.Draw(im).text((im.width / 2, 8 * scale), text, font=font, fill=255, anchor="mm")
+        return im if squeeze == 1.0 else im.resize((width * scale, 16 * scale), Image.Resampling.BOX)
+
+    def _cell(self, char):
+        if char not in self._cells:
+            if not has_glyph(_font(HAN_FILE, HAN_PX * SCALE), char):
+                raise ValueError(f"character not available: {char!r}")
+            one, four = self._draw(char, 16, 1), self._draw(char, 16, SCALE)
+            if char == "\u2014":                # a dash of two characters has no gap
+                one, four = (im.crop((im.width // 4, 0, im.width * 3 // 4, im.height)).resize(im.size) for im in (one, four))
+            for threshold in HAN_THRESHOLDS:
+                cols = tuple(_columns(one, threshold))
+                if any(cols) and self._seen.setdefault(cols, char) == char:
+                    break
+            else:
+                raise ValueError(f"looks like {self._seen.get(cols)!r} in the 16x16 cell: {char!r}")
+            self._cells[char] = (list(cols), _columns(four, 128))
+        return self._cells[char]
+
+    def _run(self, text):
+        """A narrow run, centred in its cells; digits stand on a grid of 8 px, so that equal pairs share a glyph."""
+        width = (len(text) + 1) // 2 * 16
+        font = _font(HAN_FILE, LATIN_PX * SCALE)
+        for char in text:
+            if not has_glyph(font, char):
+                raise ValueError(f"character not available: {char!r}")
+        if text.isdigit():
+            one, four, pad = [], [], width // 2 - 4 * len(text)
+            for char in text:
+                a, b = self._draw(char, 8, 1), self._draw(char, 8, SCALE)
+                one += _columns(a, 120)
+                four += _columns(b, 128)
+            return [0] * pad + one + [0] * pad, [0] * pad * SCALE + four + [0] * pad * SCALE
+        squeeze = min(1.0, (width - 1) * SCALE / max(1.0, font.getlength(text)))
+        return _columns(self._draw(text, width, 1, squeeze), 120), _columns(self._draw(text, width, SCALE, squeeze), 128)
+
+    def layout(self, text):
+        one, four, at = [], [], 0
+        while at < len(text):
+            run = NARROW.match(text, at)
+            part = run.group() if run else text[at]
+            at += len(part)
+            if not part.strip(" \u3000"):
+                a, b = [0] * 16 * han_cells(part), [0] * 16 * SCALE * han_cells(part)
+            else:
+                a, b = self._run(part) if run else self._cell(part)
+            one += a
+            four += b
+        return one, four

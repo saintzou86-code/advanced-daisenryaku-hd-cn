@@ -1,0 +1,43 @@
+# 16x16 strings that are Latin in the Japanese game. keep = true: every language shows the game's own bytes unless
+# its files translate the address (Chinese does, translation/zh/latin.toml). The same words of the 8x8 font are
+# drawn by the program (translation/zh/labels.toml).
+
+[[string]]
+addr = 0x0EF1E7
+jp = "ＥＮＤ"
+keep = true
+
+[[string]]
+addr = 0x0EF1EB
+jp = "ＮＯＷ"
+keep = true
+
+[[string]]
+addr = 0x0EF4F3
+jp = "ＲＥＡＬ"
+keep = true
+
+[[string]]
+addr = 0x0EF4F8
+jp = "ＡＵＴＯ"
+keep = true
+
+[[string]]
+addr = 0x0EF4FD
+jp = "ＦＡＳＴ"
+keep = true
+
+[[string]]
+addr = 0x0EF5AA
+jp = "ＯＮ　"
+keep = true
+
+[[string]]
+addr = 0x0EF5AE
+jp = "ＯＦＦ"
+keep = true
+
+[[string]]
+addr = 0x0EFE84
+jp = "ＴＵＲＮ"
+keep = true

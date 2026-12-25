@@ -8,11 +8,13 @@ either the 32 KiB of odd bytes alone or the 64 KiB range. Genesis Plus GX fills 
 
     srm_convert.py to-emu PORT.srm OUT.srm [--full]   32 KiB odd bytes (--full: 64 KiB like the port)
     srm_convert.py to-port EMU.srm OUT.srm            32 KiB, or up to 64 KiB (trimmed) in, 64 KiB port layout out
-    srm_convert.py names IN.srm OUT.srm --from ROM --to ROM
-                                                      replace 8-character names the game copied into the
-                                                      save from one ROM (e.g. the EN patch: "Germany") by
-                                                      the other ROM's names at the same table index
-                                                      (e.g. build/rom/ad-tr.md: "Dt.Reich"); layout kept
+    srm_convert.py names IN.srm OUT.srm --from OLD_ROM --to ROM [--mapstart IN.bin OUT.bin]
+                                                      a save made with another ROM: replace the scenario
+                                                      and army names the game copied into it (those of
+                                                      OLD_ROM and of every language in it) by the names
+                                                      of ROM (build/rom/ad-tr.md) at the same table
+                                                      index; layout, hangar and checksums are kept right.
+                                                      --mapstart: its ad-mapstart.bin ("Restart") too
 
 The tool warns when the file holds no data at all. Back up the target first: OUT is overwritten.
 """
@@ -23,7 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from adtext import TEXT_TABLES, load_charmap  # noqa: E402
 
-SIZE = 0x10000
+SIZE = 0x10000                                          # of the range, twice DATA
 DATA = SIZE // 2
 
 
@@ -41,7 +43,7 @@ def odd_bytes(raw):
         print(f"note: {len(raw)} bytes, padding with $FF to {SIZE} (trimmed emulator file)", file=sys.stderr)
         raw = raw + b"\xff" * (SIZE - len(raw))
     odd, even = raw[1::2], raw[0::2]
-    if unused(even):
+    if unused(even) or hangars(odd, even):
         return odd
     if unused(odd):
         return even          # data on the even offsets (byte-swapped writer)
@@ -67,24 +69,40 @@ def check(data):
         print("warning: the SRAM holds no data (all $00 or all $FF)", file=sys.stderr)
 
 
-def name_map(src, dst):
-    """8-character name records that differ between two ROMs: {src record: dst record}.
-    Tables of docs/notes/text-map.md; a record that maps to two different names is left out."""
-    names, clash = {}, set()
-    for section, base, count, stride, fmt in TEXT_TABLES:
-        if fmt == "len" and section != "armies":       # 16x16 lists, the PAX GERMANA line
-            continue
-        first = base + (1 if fmt == "len" else 0)
-        for i in range(count):
-            a = first + i * stride
-            old, new = bytes(src[a:a + 8]), bytes(dst[a:a + 8])
-            if old != new:
-                if names.get(old, new) != new:
-                    clash.add(old)
-                names[old] = new
-    for old in clash:
-        del names[old]
-    return names
+def language_names(rom):
+    """[(kind, address, name)] of the language block (docs/notes/translation-rom.md): kind 1 scenario, 2 army."""
+    word = lambda a, n: int.from_bytes(rom[a:a + n], "big")
+    at, out = word(0x101FF8, 4) if len(rom) > 0x102000 else 0, []
+    if not 0x102000 <= at < len(rom) - 8 or not 2 <= word(at, 2) <= 16:
+        return out
+    n = word(at, 2)
+    at += 8 + 8 * n
+    for _ in range(n - 1):
+        while word(at, 4):
+            size, kind = word(at + 4, 2), word(at + 6, 2)
+            if at + 8 + size > len(rom):
+                sys.exit("the language block of the ROM is damaged")
+            if kind in (1, 2) and size == 8:
+                out.append((kind, word(at, 4), bytes(rom[at + 8:at + 16])))
+            at += 8 + size + (size & 1)
+        at += 4
+    return out
+
+
+def name_maps(src, dst):
+    """Names of src and of its languages -> the name of dst in the same place: {block of a slot: {old: new}}. The
+    scenario's name is in block 0 ($FFCC00), the armies' are in block 3 ($FFC800). A name with two meanings is left out."""
+    maps = {}
+    for kind, section, block in ((1, "scenarios", 0), (2, "armies", 3)):
+        _, base, count, stride, fmt = next(t for t in TEXT_TABLES if t[0] == section)
+        places = {base + (fmt == "len") + i * stride for i in range(count)}
+        found = [(a, bytes(src[a:a + 8])) for a in sorted(places)]
+        found += [(a, name) for k, a, name in language_names(src) if k == kind and a in places]
+        new = {}
+        for a, name in found:
+            new.setdefault(name, set()).add(bytes(dst[a:a + 8]))
+        maps[block] = {old: next(iter(to)) for old, to in new.items() if len(to) == 1 and old not in to}
+    return maps
 
 
 # Save slots (load routine $0119AA, docs/notes/saving.md): six blocks copied to RAM back to back,
@@ -93,6 +111,17 @@ def name_map(src, dst):
 SIGNATURE = b"SEGA MEGA DRIVE (C)SEGA 1990.AUGSUPER DAISENRYAK      BACKUP RAM"
 BLOCKS = (0x100, 0x1000, 0x1400, 0x200, 0x200, 0x100)   # $FFCC00, $FFA000, $FFB000, $FFC800, $FF4000, $FFCA00
 SUMS = 0x2A00 + len(SIGNATURE)
+KEY = 4 * len(BLOCKS)                                   # the even bytes of a slot: its sums as a key, then the hangar's units 25 on
+MAPSTART = {b"ADMAPST2": 28 + 0x2E00 + 8 + 8 * 226, b"ADMAPST1": 28 + 0x2E00}     # bytes per record, one for each slot
+
+
+def start_of(block, sizes=BLOCKS):
+    return sum(sizes[:block])
+
+
+def hangars(data, even):
+    """Slots whose even bytes hold the port's hangar units."""
+    return [b for b in slots(data) if bytes(even[b + KEY:b + KEY + 4]) == b"ADH1"]
 
 
 def slots(data):
@@ -116,32 +145,49 @@ def stored_sums(data, base):
     return [int.from_bytes(data[base + SUMS + 4 * i:base + SUMS + 4 * i + 4], "big") for i in range(len(BLOCKS))]
 
 
-def rename(data, names):
-    """Replace every name record in the SRAM data; returns the new data and the count per name."""
-    data = bytearray(data)
-    counts = {}
-    for old, new in names.items():
-        i = data.find(old)
-        while i >= 0:
-            data[i:i + 8] = new
-            counts[old] = counts.get(old, 0) + 1
-            i = data.find(old, i + 8)
-    return bytes(data), counts
+def rename(data, base, sizes, maps, counts):
+    """Replace the names in the six blocks that start at data[base] (bytearray); counts per name in counts."""
+    for block, names in maps.items():
+        at, end = base + start_of(block, sizes), base + start_of(block + 1, sizes)
+        while at + 8 <= end:
+            old = bytes(data[at:at + 8])
+            if old in names:
+                data[at:at + 8] = names[old]
+                counts[old, names[old]] = counts.get((old, names[old]), 0) + 1
+            at += 8 if old in names else 1
 
 
-def fix_sums(old, new):
-    """Recompute the sums of every slot that was intact in old; returns the slots fixed."""
-    new = bytearray(new)
-    fixed = []
-    for base in slots(old):
-        if stored_sums(old, base) != block_sums(old, base):
-            print(f"note: slot at ${base:04X} was already corrupt, sums left as they are", file=sys.stderr)
+def convert_names(data, even, maps):
+    """The SRAM data with the names replaced and right sums, the even bytes with the keys that belong to them, the
+    count per name, and {old key: new key} of the slots."""
+    new, lane, counts, keys = bytearray(data), bytearray(even), {}, {}
+    with_hangar = hangars(data, even)
+    for base in slots(data):
+        if stored_sums(data, base) != block_sums(data, base):
+            print(f"note: slot at ${base:04X} is corrupt, left as it is", file=sys.stderr)
             continue
-        sums = block_sums(new, base)
-        if sums != stored_sums(new, base):
-            new[base + SUMS:base + SUMS + 4 * len(sums)] = b"".join(x.to_bytes(4, "big") for x in sums)
-            fixed.append(base)
-    return bytes(new), fixed
+        rename(new, base, BLOCKS, maps, counts)
+        old = bytes(data[base + SUMS:base + SUMS + KEY])
+        key = b"".join(x.to_bytes(4, "big") for x in block_sums(new, base))
+        new[base + SUMS:base + SUMS + KEY] = key
+        keys[old] = key
+        if base in with_hangar and bytes(even[base:base + KEY]) == old:
+            lane[base:base + KEY] = key
+    return bytes(new), bytes(lane), counts, keys
+
+
+def convert_mapstart(raw, maps, keys, counts):
+    """ad-mapstart.bin with the names replaced; a record belongs to the slot whose sums are its key."""
+    size, out = MAPSTART.get(raw[:8]), bytearray(raw)
+    if not size or len(raw) != 8 + 3 * size:
+        sys.exit("--mapstart: not an ad-mapstart.bin")
+    sizes = (0x100, 0x1000, 0x1800, 0x200, 0x200, 0x100)            # as in RAM: whole unit records
+    for at in range(8, len(raw), size):
+        key = bytes(raw[at + 4:at + 28])
+        if raw[at] and key in keys:
+            rename(out, at + 28, sizes, maps, counts)
+            out[at + 4:at + 28] = keys[key]
+    return bytes(out)
 
 
 def main():
@@ -152,6 +198,7 @@ def main():
     ap.add_argument("--full", action="store_true", help="to-emu: write 64 KiB (even bytes $FF, like Genesis Plus GX)")
     ap.add_argument("--from", dest="src", help="names: ROM whose names the save holds")
     ap.add_argument("--to", dest="dst", help="names: ROM whose names it should hold")
+    ap.add_argument("--mapstart", nargs=2, metavar=("IN", "OUT"), help="names: the save's ad-mapstart.bin")
     args = ap.parse_args()
     raw = open(args.inp, "rb").read()
     data = odd_bytes(raw)
@@ -160,18 +207,24 @@ def main():
         if not (args.src and args.dst):
             sys.exit("names needs --from ROM and --to ROM")
         chars = load_charmap()
-        names = name_map(open(args.src, "rb").read(), open(args.dst, "rb").read())
-        renamed, counts = rename(data, names)
-        data, fixed = fix_sums(data, renamed)
-        for old, n in sorted(counts.items(), key=lambda i: -i[1]):
-            print(f"{n:3}x {decode(old, chars).rstrip()!r} -> {decode(names[old], chars).rstrip()!r}")
-        if not counts:
-            print("no names of --from found in the save")
-        if fixed:
-            print("checksums recomputed for the slots at " + ", ".join(f"${b:04X}" for b in fixed))
+        maps = name_maps(open(args.src, "rb").read(), open(args.dst, "rb").read())
+        even = bytes(raw[0::2]) + b"\xff" * DATA if len(raw) > DATA else bytes(DATA)
+        data, even, counts, keys = convert_names(data, even[:DATA], maps)
+        out = bytearray(put_back(raw, data))
+        for base in hangars(data, even) if len(raw) == SIZE else ():
+            out[2 * base:2 * (base + KEY):2] = even[base:base + KEY]
         with open(args.out, "wb") as f:
-            f.write(put_back(raw, data))
-        print(f"{args.out}: {len(raw)} bytes, same layout as {args.inp}")
+            f.write(out)
+        if args.mapstart:
+            with open(args.mapstart[0], "rb") as f:
+                start = convert_mapstart(f.read(), maps, keys, counts)
+            with open(args.mapstart[1], "wb") as f:
+                f.write(start)
+        for (old, new), n in sorted(counts.items(), key=lambda i: -i[1]):
+            print(f"{n:3}x {decode(old, chars).rstrip()!r} -> {decode(new, chars).rstrip()!r}")
+        if not counts:
+            print("no other names found in the save")
+        print(f"{args.out}: {len(raw)} bytes, {len(keys)} slots, same layout as {args.inp}")
         return
     if args.direction == "to-emu" and not args.full:
         out = data

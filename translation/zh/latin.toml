@@ -1,0 +1,19 @@
+# Chinese for what is Latin in the Japanese game: 16x16 strings (translation/script/text-latin.toml), the port's
+# "GREAT" on the turn screen of a campaign (last day of a great victory), and the lettering of two intro pictures.
+
+[port]
+"GREAT" = "完胜期限"
+
+[strings]
+"0EF1EB" = { text = "今日", align = "right" }
+"0EF1E7" = { text = "结束", align = "right" }
+"0EF4F3" = "原速"
+"0EF4F8" = "自动"
+"0EF4FD" = "快速"
+"0EF5AA" = "开"
+"0EF5AE" = "关"
+"0EFE84" = "回合"
+
+[graphics]
+credits = "资料提供"
+subtitle = "德意志闪电战"

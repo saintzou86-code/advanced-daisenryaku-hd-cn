@@ -5,6 +5,13 @@
 *.smd
 *.md.rom
 *.srm
+# saves, states and logs
+*.state
+ad-mapstart.bin
+*.log
+# release packages
+*.bps
+*.zip
 # local config
 config.env
 # build / generated code

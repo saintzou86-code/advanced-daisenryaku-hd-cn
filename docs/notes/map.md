@@ -95,7 +95,7 @@ Evidence: disassembly of `$012D4A`, `$01293E`, `$012B3A`; a Python model of `$01
 | `$00` | Y; `$FF` = empty slot | `$012D4A`; record 2 = (25,30), the unit seen there |
 | `$01` | X | same |
 | `$02` (word) | unit type, index into the type table `$02B1F2` (`$22` bytes per type; `+$14` = graphic number) | `$012B3A` |
-| `$04` | bit 7 = draws an "E" mark (**Hypothesis:** unit has finished its turn), bit 5 = draws a small square top left, bit 4 = not drawn; low nibble `$A` on all fresh units (**Hypothesis:** strength 10) | `$012B3A`, `$012D4A`, rendered variants |
+| `$04` | bit 7 = draws an "E" mark (**Hypothesis:** unit has finished its turn), bit 5 = carries a unit (set at `$00BFFC` when loading, cleared at `$00C2D4` / `$00C43C`; the HD icons show it too): draws a small square top left, bit 4 = not drawn; low nibble `$A` on all fresh units (**Hypothesis:** strength 10) | `$012B3A`, `$012D4A`, rendered variants |
 | `$05`–`$07` | differ by type (`$28`–`$3C`, `$03`–`$0C`, `$00`–`$04`) (**Hypothesis:** fuel, ammo, …) | dumps only |
 | `$0F` | army number 0–7 (`frame.md`); palette line = byte >> 1 | `$012B3A`; enemy in scenario 0 = 6, palette 3 |
 | `$10` | bit 7 = not drawn (enemy not spotted under fog; also set on empty slots) | `$012D4A`; 5 hidden enemies in scenario 0 |
@@ -205,8 +205,9 @@ frame and everything the game reads are untouched. Not possible inside the VDP (
     while the view scrolls the cursor object `$FFD1D0` is a hex ahead or behind, so the sprite
     only tells whether the cursor is shown;
   - 3x2 unit sprites (tiles `$094`+): units on overlay terrain are drawn from RAM; the sprites
-    are copied only while a unit moves (a record with Y = `$80`–`$BF`; records with Y = `$FE`
-    exist permanently in some saves and must not count);
+    are left out. Only the moving unit's own sprite, tile `$094`, is copied, while a unit moves (a
+    record with Y = `$80`–`$BF`; records with Y = `$FE` exist permanently in some saves and must
+    not count). Copying the others too showed the moving tank on every unit on a bridge or in a town;
   - other 3x2 sprites (effects such as the miss puff) are always copied.
   Position: map = screen + (24·X − 10, 16·Y − 8) + 8·(fine x, fine y) with the view **that
   belongs to the sprite table in VRAM**, not the current one: the table is built by the frame
@@ -231,7 +232,7 @@ frame and everything the game reads are untouched. Not possible inside the VDP (
   position. Once per frame the bounding box of the menu/window sprites in the map area is
   checked against the cursor's zoomed hex; on overlap the boxes are mirrored to the other side
   (sideways only).
-- Savestates do not restore this game (garbled screen): tests play from boot.
+- Tests play from boot; save states work too (`saving.md`).
 
 Open: the terrain at half size is the pixel-doubled original (no HD art); other map
 animations may need to be classed as map sprites; jp/en builds are not rebuilt.

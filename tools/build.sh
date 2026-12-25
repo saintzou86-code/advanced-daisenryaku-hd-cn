@@ -7,9 +7,8 @@
 # --release: same sources without the debug server and the reverse-debug ring, in its own folder
 # build/release-<variant>/ (the development build, its save games and evidence stay untouched).
 # Used by tools/release.sh; not meant to be started with run.sh.
-# Windows: runs in Git Bash with the MSVC environment (tools/build.ps1 sets it up); the tr ROM is
-# made on the Mac (the typeface needs CoreText) – without swift an existing build/rom/ad-tr.md is
-# used as it is (docs/notes/windows.md).
+# Windows: runs in Git Bash with the MSVC environment (tools/win.cmd sets it up); tools/build.ps1 builds
+# everything there without config.env and Git Bash. The tr ROM needs Python with Pillow and NumPy.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,12 +30,7 @@ while [ $# -gt 0 ]; do
 done
 rom_select "$variant"
 if [ "$ROM_VARIANT" = tr ]; then
-    if command -v swift >/dev/null || [ ! -f "$ROM_FILE" ]; then
-        "$PYTHON" "$ROOT/tools/translate_rom.py" "${ROM_JP_PATH:?ROM_JP_PATH missing in config.env}" "$ROM_FILE"
-    else
-        # No CoreText here (Windows): the translated ROM comes from the Mac (docs/notes/windows.md).
-        echo "NOTE: no swift – using build/rom/ad-tr.md as it is (made on the Mac), translation not rebuilt."
-    fi
+    "$PYTHON" "$ROOT/tools/translate_rom.py" "${ROM_JP_PATH:?ROM_JP_PATH missing in config.env}" "$ROM_FILE"
     ROM_CRC32=$(rom_crc32)
 fi
 rom_verify
@@ -64,7 +58,7 @@ else ln -sfn "$ROM_FILE" "$ROOT/recomp/game/ad-$ROM_VARIANT.bin"; fi
 flags=""
 # macOS: _POSIX_C_SOURCE in engine files otherwise hides BSD definitions (docs/notes/recompiler.md)
 [ "$(uname -s)" = Darwin ] && flags="-DCMAKE_C_FLAGS=-D_DARWIN_C_SOURCE"
-# Windows: MSVC (cl from the developer environment, tools/build.ps1), never a stray gcc
+# Windows: MSVC (cl from the developer environment, tools/win.cmd), never a stray gcc
 [ "$AD_WINDOWS" = 1 ] && flags="-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl"
 # Always passed, so that a build folder never keeps a stale value in its CMake cache.
 if [ "$release" = 1 ]; then flags="$flags -DGEN_ENABLE_TRACE=OFF -DSONIC_REVERSE_DEBUG=OFF"
@@ -81,7 +75,7 @@ cmake -S "$ROOT/recomp" -B "$ROM_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DGENESIS_RECOMP_ROOT="$RECOMPILER_DIR" \
       -DAD_ROM_VARIANT="$ROM_VARIANT" -DAD_ROM_CRC32="0x$ROM_CRC32" -DAD_ROM_SIZE="$ROM_SIZE" $flags
 targets=ADRecomp
-# Windows release: also the launcher (release/windows/launcher.c, packaged by tools/release_windows.sh)
+# Windows release: also the launcher (release/windows/launcher.c, packaged by tools/package.ps1)
 [ "$AD_WINDOWS" = 1 ] && [ "$release" = 1 ] && targets="$targets ADLauncher"
 ninja -C "$ROM_BUILD" $targets
 
@@ -91,5 +85,5 @@ ninja -C "$ROM_BUILD" $targets
 echo
 echo "OK ($ROM_VARIANT): $ROM_BUILD/ADRecomp$EXE"
 echo "Generation logs: $ROM_BUILD/generated/ad/"
-if [ "$release" = 1 ]; then echo "Package: tools/release.sh (Windows: tools/release_windows.sh)"
+if [ "$release" = 1 ]; then echo "Package: tools/release.sh (Windows: tools/package.ps1)"
 else echo "Start: tools/run.sh --rom $ROM_VARIANT"; fi

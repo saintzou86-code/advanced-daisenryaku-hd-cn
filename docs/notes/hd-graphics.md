@@ -93,10 +93,11 @@ big size uses width 94 % of the family's width axis: at 100 % "Weather" misses i
   the regular one is too wide, then squeezed horizontally.
 - Characters the typeface lacks fall back to the game glyph (pixel-scaled in HD).
 - `translate_rom.py --game-font` builds the ROM with the game's pixel fonts as before.
-- Rasterizing: CoreText via `tools/hd/glyphs.swift` (font file or PostScript name; ink box,
-  baseline offset, advance); fonts cached in `build/hd/typeface-*.json`.
+- Rasterizing: FreeType through Pillow, on every system; fonts cached in `build/hd/typeface-*.json`.
+- Chinese: `typeface.HanFont`, Noto Sans SC at 60 px in a 64 px cell (`translation-rom.md`, "Chinese"). The lettering of the two
+  intro pictures and the words the port adds to the game's menus (`hdpack.py words`) are in the pack too.
 - Cells with two possible HD versions (identical 1x cell, e.g. the left stem of "n" and "m"):
-  483 of 7448 (6.5 %), majority used.
+  1,142 of 24,018 (4.8 %), majority used.
 
 ## Art (tools/hdart.py)
 
@@ -108,7 +109,7 @@ big size uses width 94 % of the family's width axis: at 100 % "Weather" misses i
    stay whole; repeated tiles (hex terrain) appear once – a redraw changes every copy.
 3. Redraw over the enlarged pixels, colours only from the tile's own palette row (indexed mode,
    e.g. Aseprite/GIMP; RGB(A) works too, mapped to the nearest colour of the row).
-4. `tools/hdart.py import` (changed cells → `build/hd/art.bin`), then `tools/hdpack.py build`.
+4. `tools/hdart.py import` (changed cells → `build/hd/tiles.bin`), then `tools/hdpack.py build`.
 
 `assets/` is not in the repository (tiles extracted from the ROM). **Open:** where the redrawn
 art is kept and versioned (it is derived from ROM tiles).

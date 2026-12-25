@@ -40,29 +40,90 @@ Offsets in the 32 KiB of data (odd bytes). Three slots at `$0001 + k × $2A80`.
 
 **Names in the save:** saving copies 8-character names into the slot – the scenario name at
 slot `+$04` (block `$FFCC00`) and the army names (slot `+$2510`, `+$2530`, `+$2590`, `+$25B0`,
-…). A save made with another ROM keeps that ROM's names (an EN-patch save shows "Germany" in
-the tr build). `tools/srm_convert.py names` replaces them by the target ROM's names at the same
-table index and recomputes the sums. In the tr build the port renames these copies in RAM to
-the language chosen (`translation-rom.md`, "Language block"), so a save follows the language
-it is loaded in.
+…). In the tr build the port renames these copies in RAM to the language chosen (`translation-rom.md`, "Language block"), so a save
+follows the language it is loaded in. It knows only the names of its own ROM.
+
+### A save from another build
+
+A save made with another ROM (the EN patch, an older build with another translation) keeps that ROM's names, which this one shows as
+wrong letters. Convert it while the game is closed:
+
+```sh
+python tools/srm_convert.py names OLD.srm ad-tr.srm --from OLD_ROM.md --to build/rom/ad-tr.md --mapstart OLD-mapstart.bin ad-mapstart.bin
+```
+
+`--from` is the ROM the save was made with: the old build's translated ROM (its data folder has it), not the Japanese one. The names of its tables and
+of every language in its language block are replaced by the English names of `--to` at the same table index; the port then shows them
+in the player's language. The scenario's name is looked for only in block `$FFCC00`, the armies' in `$FFC800`. The slots' sums are made
+new, and with them the keys of the hangar's units 25 on (even bytes) and of `ad-mapstart.bin`; without `--mapstart` such a save has no "Restart"
+until the next map. Put the result into the data folder under the name `ad-tr.srm`; keep the old file. `ad-port.ini` and `settings.ini` can
+be copied as they are, save states (`quick*.state`) cannot. Checked with `tools/test_save_names.py`.
 
 ## Map start (tr build)
 
 `ad-mapstart.bin` in the data folder (`GENESIS_USER_DIR`, else the working directory = the
-build folder): magic `ADMAPST1`, then three records, one per slot, of `$2E1C` bytes – valid,
+build folder): magic `ADMAPST2`, then three records, one per slot, of `$2E1C` + 1816 bytes – valid,
 map number, 2 bytes padding, the slot's 24 checksum bytes (`$5480`, odd bytes) as key, and the
 six save blocks as they were when that map began. Written on every Save, read on Load
 (`campaign.md`, "Restart"). Not part of the save file: a converted or copied `.srm` has no
 map start.
 
+## Hangar store (`recomp/game/ad_extra.c`)
+
+`$FFCC3A`-`$FFCCFF`, unused by the game and part of save block `$FFCC00`, so the game's saves, the map-start
+copy and save states carry it. A map change leaves it alone.
+
+| Offset | Content |
+|---|---|
+| 0 | signature `$484E` |
+| 2 | date of the last storing, (year·12 + month)·31 + day |
+| 4 | sum of all bytes after the signature but these two: s = 31·s + byte + 1, 16 bits |
+| 6 | the first 24 units of 8 bytes, without gaps; strength 0 ends the list |
+
+A unit, from the highest bit: type 10, strength 4, weapon load 2 (record `+$10` bits 5-6), fuel 8,
+experience 8, ammunition 4 x 6 (highest value in the ROM: 60), army 3, lock 1, 4 unused. A locked unit cannot be
+sent out while the date is still the store's date. Wrong signature, sum or type = empty store, which is how a
+save without a hangar loads.
+
+**Units 25 to 250** have no place in the game's RAM; the port keeps them itself (`s_more`) as a block of `AD_HANGAR_BLOCK`
+bytes: `ADH1`, number (2), sum (2), 226 units.
+
+- **Game's save:** on the even bytes of the slot in the battery RAM, which the game never uses, from `$200002 + $5500·k`: the
+  slot's 24 checksum bytes as key, then the block. Another key = the save was made by something else: only the first 24
+  count. The `.srm` keeps its 64 KiB; the 32 KiB format of `srm_convert.py to-emu` loses these units.
+- **Map start:** at the end of each record of `ad-mapstart.bin` (magic `ADMAPST2`; `ADMAPST1` without it is still read).
+- **Save state:** the map loop writes the block to `$FF5000` (movement costs, filled again by the next flood) while there are
+  more than 24 units; `ad_hangar_state_loaded` takes it from there.
+- A build that knows 24 units only drops the others when it saves.
+ An empty store is all zeros. The original game loads such a save and ignores the
+bytes (**Hypothesis**, not tried).
+
 ## System menu and Record menu
 
 - System menu (Record, Sound, Control, Fog, Weather, System): table `$01016A`, routine
   `$0100CA`, handlers called by `jsr (a0)` at `$01014A`. During the computer's turn A/B/C opens
-  it (`$00C6CE`, back at `$00C6FA`).
+  it (`$00C6CE`, back at `$00C6FA`). The game looks at the held buttons once per unit; the port wants them
+  released once since the computer began (hook `$00C6D4`), or the A that ended the turn opens the menu.
 - The automatic fast-forward is off while it is open (hooks `$0100CA` / `$00C6FA`): at 128× the
   menu is unusable. Framework patch 0006 makes the interpreter guard count per frame, so code
   that waits for V-ints in a capsule cannot trip it.
 - Record menu `$0117AA`–`$011E2C`: `menu.md`. Save `$011AAE`, yes/no `$011DC6`, row callback
   `$011D22`; all native. Load and Quit end in stack-reset jumps (`recompiler-runs.md`).
 - Test routes through the Record menu can write the save file (`work-environment.md`).
+
+## Save states (Esc menu, F5 / F7)
+
+`quick1..10.state` in the data folder, with `.txt` (game date, time saved) and `.bmp` (picture). The keys use
+the slot `quick_slot` of `ad-port.ini`. States need not fit other versions of the port; the game's own saves must.
+
+- A state holds the machine but not the host's call chain; loaded without a place to go on from, the
+  picture was garbled (note of 11/2026). `resume_main_loop_pc` is now `$00863E`, the map loop where the
+  game's own Load ends (A7 from `$FFCDA6`), and a state can only be made there: map loop running, the
+  player's turn, no unit selected (`ad_state_possible`). It can be loaded from any screen, also
+  right after the program starts.
+- **The battery RAM is left alone** when a state is loaded (`state_keeps_sram`, patch 0018): a normal save
+  made after the state stays.
+- The file is a raw image of the program's structures: another build of the program may not read it. The
+  game's own saves have no such limit.
+- Checked: state, battle, load; the whole RAM equals the saved one except 10 bytes of counters, random
+  numbers and stack.

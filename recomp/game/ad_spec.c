@@ -7,6 +7,8 @@
  * The dispatchers go through recomp_call_addr(): generated dispatch table,
  * on a miss the tier-3 interpreter.
  */
+#include "ad_extra.h"
+#include "ad_menu.h"
 #include "game_spec.h"
 #include "genesis_host_mem.h"
 #include "genesis_runtime.h"
@@ -60,9 +62,9 @@ static int     s_soft_reset_armed;
 static int     s_soft_reset_pending;
 static uint32_t s_restart_pc;         /* target of a stack-reset jump (longjmp value 2) */
 
-static void ad_call_entry_point(void)
+static void ad_run_from(uint32_t start)
 {
-    volatile uint32_t pc = AD_ENTRY_PC;
+    volatile uint32_t pc = start;
     /* The tr ROM is larger than 2 MiB and overlaps the battery RAM at $200000-$20FFFF; such a
      * cartridge shows its RAM only while bit 0 of $A130F1 is set. The game (1 MiB) never writes
      * that register, so the port sets it before the game starts. */
@@ -91,6 +93,7 @@ static void ad_call_entry_point(void)
     s_soft_reset_armed = 1;
     recomp_call_addr(pc);
 }
+static void ad_call_entry_point(void) { ad_run_from(AD_ENTRY_PC); }
 
 /* ---- RAM recording with phase marking (docs/notes/phases.md) ----
  * Only active with the environment variable AD_RAMLOG=<file> (tools/run.sh --ramlog).
@@ -195,7 +198,7 @@ static void ramlog_vint(void)
  * black screen is fast-forwarded too. Switch on only once the state has
  * held for 8 V-ints – a brief flicker during a battle would otherwise skip up to 128 frames of
  * animation; switch off immediately.
- * AD_AUTO_FF=<factor> (default 128, capped by GENESIS_FF_MAX), 0 = off for this launch.
+ * AD_AUTO_FF=<factor> (default: no limit), 0 = off for this launch.
  *
  * Two rows of the System settings screen (below) switch it: "Fast enemy turn" ON/OFF and
  * "Enemy battles" 1x / 2x / 4x / MAX – the speed of the battle animations during the
@@ -206,6 +209,8 @@ static void ramlog_vint(void)
 #define AD_RAM_CPU_TURN      0xCDD2u   /* $FFCDD2, 1 = computer's turn */
 #define AD_RAM_SCREEN        0xCD04u   /* $FFCD04, $46/$66 = battle (including the black screen after it) */
 #define AD_RAM_VINT_MODE     0x0110u   /* $FF0110, 4 = battle animation (vint.md) */
+#define AD_RAM_ARMY          0xCC17u   /* $FFCC17, army in play */
+#define AD_RAM_BUTTONS       0x0140u   /* $FF0140, held buttons */
 #define AD_AUTO_FF_SETTLE    8u
 /* System menu (Record, Sound, ...): A/B/C during the computer's turn opens it ($00C6CE, jsr
  * $0100CA, back at $00C6FA). No fast-forward while it is open: at 128x the menu is unusable
@@ -224,11 +229,17 @@ static void ramlog_vint(void)
 static uint32_t s_snd_d0;
 static int s_snd_restore;
 #define AD_SITE_SYSMENU_DONE  0x00C6FAu
+#define AD_SITE_SYSMENU_KEYS  0x00C6D4u    /* d6 = held buttons, looked at once per unit */
+#define AD_SITE_OVERVIEW_DPAD 0x00FF32u    /* overview map: d7 = held d-pad */
 
 static int s_sysmenu_open;
 
 static double s_auto_ff = -1.0;
 static int s_ff_on = 1;                 /* "Fast enemy turn" */
+#define TURN_SPEEDS 7
+static int s_ff_turn = TURN_SPEEDS - 1;  /* its speed (Esc menu) */
+static const char *const s_ff_turn_name[TURN_SPEEDS] = { "1x", "2x", "4x", "8x", "16x", "32x", "max" };
+static int s_ff_cuts = 1;
 static int s_ff_battle;                 /* "Enemy battles": 0 1x, 1 2x, 2 4x, 3 MAX */
 static const char *const s_ff_battle_name[4] = { "1x", "2x", "4x", "max" };
 
@@ -239,9 +250,13 @@ static void auto_ff_init(void)
 {
     if (s_auto_ff >= 0.0) return;
     const char *e = getenv("AD_AUTO_FF"), *v;
-    s_auto_ff = e ? atof(e) : 128.0;
-    if (s_auto_ff <= 1.0) { s_auto_ff = 128.0; s_ff_on = 0; }
+    s_auto_ff = e ? atof(e) : GAME_FF_UNLIMITED;
+    if (s_auto_ff <= 1.0) { s_auto_ff = GAME_FF_UNLIMITED; s_ff_on = 0; }
     else if ((v = ad_port_setting("fast_enemy_turn"))) s_ff_on = strcmp(v, "off") != 0;
+    if ((v = ad_port_setting("enemy_turn_speed")))
+        for (int i = 1; i < TURN_SPEEDS; i++) if (!strcmp(v, s_ff_turn_name[i])) s_ff_turn = i;
+    if ((v = ad_port_setting("fast_cuts"))) s_ff_cuts = strcmp(v, "off") != 0;
+    if ((v = getenv("AD_FAST_CUTS"))) s_ff_cuts = atoi(v) != 0;
     if ((v = ad_port_setting("enemy_battles")))
         for (int i = 0; i < 4; i++) if (!strcmp(v, s_ff_battle_name[i])) s_ff_battle = i;
     fprintf(stderr, "[ADS] Automatic fast-forward during enemy turns: %s, battles %s\n",
@@ -254,18 +269,93 @@ static double ff_battle_factor(void)
     return s_ff_battle < 3 ? f[s_ff_battle] : s_auto_ff;
 }
 
+int  ad_ff_turn(void) { return s_ff_on; }
+void ad_ff_set_turn(int on) { s_ff_on = on; ad_port_store("fast_enemy_turn", on ? "on" : "off"); }
+int  ad_ff_turn_speed(void) { return s_ff_on ? s_ff_turn : 0; }
+void ad_ff_set_turn_speed(int v)
+{
+    ad_ff_set_turn(v > 0);
+    if (v > 0) { s_ff_turn = v; ad_port_store("enemy_turn_speed", s_ff_turn_name[v]); }
+}
+int  ad_ff_cuts(void) { return s_ff_cuts; }
+void ad_ff_set_cuts(int on) { s_ff_cuts = on; ad_port_store("fast_cuts", on ? "on" : "off"); }
+int  ad_ff_battle(void) { return s_ff_battle; }
+void ad_ff_set_battle(int v) { s_ff_battle = v; ad_port_store("enemy_battles", s_ff_battle_name[v]); }
+
+/* The game repeats a held direction by its own frames (map every 4, lists every 6), so the player's
+ * speed is suspended while one moves a cursor. */
+#define CURSOR_VINTS 8
+static int s_in_view_scroll;
+static int s_cursor_age = CURSOR_VINTS + 1;     /* V-ints since a cursor loop read the d-pad */
+static int cursor_moves(void)
+{
+    if (s_cursor_age <= CURSOR_VINTS) s_cursor_age++;
+    return (s_cursor_age <= CURSOR_VINTS || s_in_view_scroll) && (g_ram[0x0140] & 0x0Fu) != 0;
+}
+
+/* The computer's thinking (docs/notes/controls.md): at the highest speed the 68000 does this many
+ * frames' work in one. AD_THINK_X=1 keeps the console's clock. */
+#define THINK_CPU 64
+static int in_battle(void)
+{
+    uint8_t screen = g_ram[AD_RAM_SCREEN];
+    return (screen == 0x46u || screen == 0x66u) && g_ram[AD_RAM_VINT_MODE] == 4u;
+}
+static int thinking(void) { return g_ram[AD_RAM_CPU_TURN] == 1u && !in_battle() && !s_sysmenu_open; }
+static unsigned ad_cpu_divisor(void)
+{
+    static int n;
+    if (!n) { const char *e = getenv("AD_THINK_X"); n = e && atoi(e) > 0 ? atoi(e) : THINK_CPU; }
+    return thinking() && s_ff_on && s_ff_turn == TURN_SPEEDS - 1 && s_auto_ff >= GAME_FF_UNLIMITED ? (unsigned)n : 1u;
+}
+static void think_log(void)
+{
+    static int was;                         /* 1 = computer's turn, 2 = and thinking */
+    static uint64_t last;
+    static double seconds;
+    static unsigned frames;
+    uint64_t now = SDL_GetPerformanceCounter();
+    if (was == 2) { seconds += (double)(now - last) / (double)SDL_GetPerformanceFrequency(); frames++; }
+    last = now;
+    if (g_ram[AD_RAM_CPU_TURN] == 1u) { was = 1 + thinking(); return; }
+    if (was) fprintf(stderr, "[ADS] Computer's turn: %.1f s thinking, %u frames\n", seconds, frames);
+    was = 0; seconds = 0; frames = 0;
+}
+
+/* A/B/C open the system menu only when pressed anew while the computer moves: the first look comes
+ * before the finger has left the button that ended the turn, closed the turn screen or a battle. */
+static int s_menu_keys;                     /* 0 = not looked yet, 1 = looked, 2 = and released since */
+static void menu_keys_vint(void)
+{
+    static uint8_t army;
+    if (g_ram[AD_RAM_CPU_TURN] != 1u || in_battle() || g_ram[AD_RAM_ARMY] != army) s_menu_keys = 0;
+    else if (s_menu_keys == 1 && !(g_ram[AD_RAM_BUTTONS] & 0x70u)) s_menu_keys = 2;
+    army = g_ram[AD_RAM_ARMY];
+}
+
 static void auto_ff_vint(void)
 {
+    think_log();
+    menu_keys_vint();
     static uint32_t settled;
     static double pending;
     auto_ff_init();
-    uint8_t screen = g_ram[AD_RAM_SCREEN];
-    int battle = (screen == 0x46u || screen == 0x66u) && g_ram[AD_RAM_VINT_MODE] == 4u;
+    int battle = in_battle();
     if (g_ram[AD_RAM_CPU_TURN] != 1u)
         s_sysmenu_open = 0;             /* left without passing $00C6FA (e.g. Load) */
     double target = 0.0;
+    int cursor = cursor_moves();
     if (s_ff_on && g_ram[AD_RAM_CPU_TURN] == 1u && !s_sysmenu_open)
-        target = battle ? ff_battle_factor() : s_auto_ff;
+        target = battle ? ff_battle_factor() : s_ff_turn < TURN_SPEEDS - 1 ? (double)(1 << s_ff_turn) : s_auto_ff;
+    static int black;
+    black = ad_hd_black() ? black + 1 : 0;
+    if (s_ff_cuts && black >= 2 && g_ram[AD_RAM_VINT_MODE] != 6u) {     /* 6 = the intro, cut to its music */
+        g_game_ff_request = pending = GAME_FF_UNLIMITED;
+        settled = AD_AUTO_FF_SETTLE;
+        return;
+    }
+    double asked = cursor ? 1.0 : ad_menu_speed();      /* the player's own choice, at once */
+    if (asked > 1.0 && asked > target) { g_game_ff_request = pending = asked; settled = AD_AUTO_FF_SETTLE; return; }
     if (target != pending) { pending = target; settled = 0; }
     double before = g_game_ff_request;
     if (target <= g_game_ff_request) g_game_ff_request = target;
@@ -279,8 +369,11 @@ static void auto_ff_vint(void)
 void ad_mapzoom_vint(void);   /* ad_mapzoom.c */
 void ad_record_vint(void);    /* ad_record.c */
 void ad_frame_vint(void);     /* ad_frame.c */
+void ad_hd_vint(void);        /* ad_hd.c */
+void ad_quick_hook(uint32_t pc);             /* ad_quick.c */
 int  ad_restart_hook(uint32_t pc);           /* ad_restart.c */
 int  ad_mapzoom_frame_step(int in_scroll);   /* ad_mapzoom.c */
+int  ad_mouse_hook(uint32_t pc);             /* ad_mouse.c */
 
 /* The four view scroll routines ($915E/$91FA/$9298/$9348) are only called from these two blocks;
  * each step ends in the frame step $01405A (docs/notes/map.md). */
@@ -289,7 +382,6 @@ int  ad_mapzoom_frame_step(int in_scroll);   /* ad_mapzoom.c */
 #define AD_SITE_SCROLL_B      0x0090BEu
 #define AD_SITE_SCROLL_B_END  0x0090CEu
 #define AD_SITE_FRAME_STEP    0x01405Au
-static int s_in_view_scroll;
 
 /* "HD map ON/OFF" as a fifth row of the System settings screen $012476 (System menu → System;
  * docs/notes/menu.md). The screen is a table of 14-byte records (ID.w = plane row offset,
@@ -323,6 +415,35 @@ static int s_in_view_scroll;
 #define AD_RAM_SET_TABLE     0xE420u
 #define AD_RAM_SET_FLAG4     0xCC1Eu
 #define AD_RAM_PLANE_A       0x8000u     /* plane A shadow, 128 bytes per row */
+
+/* ---- Save states (docs/notes/saving.md, "Save states") ----
+ * A state holds the machine, not the host's call chain, so the game has to go on from a known place.
+ * The game's own Load does the same: everything back in RAM, stack from $FFCDA6, map loop $00863E.
+ * That fits a state taken while the map loop runs in the player's turn with nothing selected. */
+#define AD_RAM_ARMY_PTR      0xCC10u
+#define AD_RAM_MAP_STACK     0xCDA6u   /* $FFCDA6, A7 of the map loop */
+#define AD_RAM_MAP_MODE      0xCDE6u   /* $FFCDE6, 0 = play, else the editor-like modes */
+#define AD_RAM_MOVING        0xCD48u   /* $FFCD48, != 0 while a unit is being ordered */
+static uint32_t s_vints, s_map_loop_vint;
+int ad_state_possible(void)
+{
+    /* the loop passes its hook every 4 V-ints */
+    return s_map_loop_vint && s_vints - s_map_loop_vint <= 5 && g_ram[AD_RAM_CPU_TURN] != 1u &&
+           !g_ram[AD_RAM_MAP_MODE] && !g_ram[AD_RAM_MOVING];
+}
+static void ad_call_resume(uint32_t pc)
+{
+    s_soft_reset_pending = 0;
+    s_in_view_scroll = s_sysmenu_open = s_snd_restore = 0;
+    s_map_loop_vint = 0;
+    g_game_ff_request = 0.0;
+    if (pc != AD_MAP_LOOP_PC) memset(&g_ram[AD_RAM_ARMY_PTR], 0, 4);    /* no scenario: plain frame (ad_frame.c) */
+    g_cpu.A[7] = pc == AD_MAP_LOOP_PC ? (uint32_t)g_ram[AD_RAM_MAP_STACK] << 24 | (uint32_t)g_ram[AD_RAM_MAP_STACK + 1] << 16 |
+                                        (uint32_t)g_ram[AD_RAM_MAP_STACK + 2] << 8 | g_ram[AD_RAM_MAP_STACK + 3]
+                                      : 0xFFFFFF00u;
+    ad_run_from(pc);
+}
+
 
 int  ad_mapzoom_enabled(void);        /* ad_mapzoom.c */
 void ad_mapzoom_toggle(void);
@@ -579,6 +700,28 @@ static uint8_t s_set_saved;
 static int ad_instruction_hook(uint32_t pc)
 {
     switch (pc) {
+    /* Mouse control (ad_mouse.c, docs/notes/controls.md "Mouse") */
+    case 0x005222u: case 0x008828u: case 0x00883Eu: case 0x007E56u: case 0x007E74u:
+        if (pc == 0x008828u) { s_map_loop_vint = s_vints; ad_extra_map(); }
+        if (pc == 0x008828u || pc == 0x007E56u) s_cursor_age = 0;
+        if (pc == 0x007E56u) ad_extra_list_before();
+        if (pc == 0x007E74u) ad_extra_list_after();
+        ad_quick_hook(pc);
+        return ad_mouse_hook(pc);
+    case AD_SITE_OVERVIEW_DPAD:
+        s_cursor_age = 0;
+        return 0;
+    /* Rules of the port (ad_extra.c, docs/notes/controls.md) */
+    case 0x00A8A0u: case 0x00E700u:
+    case 0x006088u: case 0x0060EAu: case 0x00A7E8u: case 0x00A7FCu: case 0x00B616u: case 0x01051Eu: case 0x0105FCu:
+    case 0x00F73Au: case 0x00F75Au: case 0x010502u: case 0x00B712u:
+    case 0x0093FCu: case 0x008674u: case 0x0125EEu: case 0x006988u: case 0x00FA14u:
+    case 0x00FC78u: case 0x00E50Eu: case 0x00E904u: case 0x019564u: case 0x006930u: case 0x00A90Eu: case 0x00A922u:
+    case 0x00F06Eu: case 0x00E4DCu: case 0x0193F0u: case 0x00A8F2u: case 0x00D758u:
+    case 0x00C6B0u: case 0x00C7B4u: case 0x00D212u: case 0x00D42Au: case 0x00D996u: case 0x00DD84u:
+    case 0x00DE40u: case 0x00E12Eu: case 0x00E240u: case 0x00E3C2u: case 0x00ED82u: case 0x014E5Cu:
+    case 0x019752u: case 0x00AD6Eu:
+        return ad_extra_hook(pc);
     case AD_SITE_TITLE_TABLE:
         if (start_texts()) title_append_row();
         return 0;
@@ -687,12 +830,15 @@ static int ad_instruction_hook(uint32_t pc)
         }
         return 0;
     case AD_SITE_VINT_FRAME:
+        s_vints++;
         ad_lang_vint();
         ramlog_vint();
         auto_ff_vint();
         ad_mapzoom_vint();
         ad_record_vint();
         ad_frame_vint();
+        ad_hd_vint();
+        ad_menu_vint();
         return 0;
     case AD_SITE_SCROLL_A:
     case AD_SITE_SCROLL_B:
@@ -701,6 +847,7 @@ static int ad_instruction_hook(uint32_t pc)
     case AD_SITE_SCROLL_A_END:
     case AD_SITE_SCROLL_B_END:
         s_in_view_scroll = 0;
+        s_cursor_age = 0;
         return 0;
     case AD_SITE_FRAME_STEP:
         return ad_mapzoom_frame_step(s_in_view_scroll);       /* 1 = implicit RTS */
@@ -736,6 +883,10 @@ static int ad_instruction_hook(uint32_t pc)
         return 0;
     case AD_SITE_SYSMENU_DONE:
         s_sysmenu_open = 0;
+        s_menu_keys = 1;
+        return 0;
+    case AD_SITE_SYSMENU_KEYS:
+        if (s_menu_keys < 2) { s_menu_keys = 1; g_cpu.D[6] &= ~0x70u; }
         return 0;
     case AD_SITE_VINT_RESET:
         if (!(g_cpu.SR & 0x0004u)) {        /* Z=0 → bne.w $382 would jump */
@@ -781,7 +932,7 @@ static void ad_call_hblank(void)      { recomp_call_addr(0x00FFFF06u); }
 #error "AD_ROM_CRC32/AD_ROM_SIZE missing – build via tools/build.sh"
 #endif
 #if AD_ROM_VARIANT_TR
-#define AD_DISPLAY_NAME "Advanced Daisenryaku (English)"
+#define AD_DISPLAY_NAME "大战略：德意志闪电战 高清中文版"        /* the window title; this fork: Advanced Daisenryaku HD CN */
 #elif AD_ROM_VARIANT_EN
 #define AD_DISPLAY_NAME "Advanced Daisenryaku (EN-Patch)"
 #else
@@ -805,8 +956,12 @@ const GameSpec g_game_spec = {
     .call_entry_point       = ad_call_entry_point,
     .call_vblank            = ad_call_vblank,
     .call_hblank            = ad_call_hblank,
-    .resume_main_loop_pc    = 0u,      /* main loop still unknown */
+    .resume_main_loop_pc    = AD_MAP_LOOP_PC,   /* states are taken there only (ad_state_possible) */
     .save_resume_pc         = NULL,
+    .call_resume            = ad_call_resume,
+    .state_keeps_sram       = 1,
+    .on_state_loaded        = ad_hangar_state_loaded,
+    .main_cpu_divisor       = ad_cpu_divisor,
     .dispatch_main_loop_pc  = 0u,
     .call_periodic          = NULL,
 

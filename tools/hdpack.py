@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """HD tile pack for the 4x presentation (framework patch 0007, docs/notes/hd-graphics.md).
 
-    tools/hdpack.py build [--out build/hd/pack.bin]     text + art → pack
+    tools/hdpack.py build [--rom JP_ROM] [--out build/hd/pack.bin]     text + redrawn tiles → pack
+    tools/hdpack.py words                               the port's words → recomp/game/ad_words.h
     tools/hdpack.py preview TEXT... [--font big|small]  1x and 4x of a text → build/hd/preview-*.png
 
 The runner loads the pack with GENESIS_HD_PACK (tools/run.sh sets it when build/hd/pack.bin
 exists) and renders every tile it finds in the pack at 4x.
 
-Text: the English text of the tr ROM is set by tools/translate_rom.py with text fonts drawn from
+Text: the text of the tr ROM is set by tools/translate_rom.py with text fonts drawn from
 a typeface (tools/hd/typeface.py: Nunito Sans Medium, small size its condensed width; one
-baseline, the typeface's own spacing; cut into 16x16 cells). This tool replays exactly that build
+baseline, the typeface's own spacing; cut into 16x16 cells), Chinese with Noto Sans SC, a character per cell. This tool replays exactly that build
 with the text-setting functions wrapped: every glyph column also carries its 4x columns from the
 same font, so each 8x8 quarter of every cell gets its 4x shape at the same position. The game's
 8x8 font (names, numbers) and the original 16x16 digits keep the game's positions; their 4x
@@ -17,12 +18,14 @@ glyphs come from the same typeface on a common baseline. Entries are "shape" ent
 draws glyphs in varying colours, the runner matches the two-colour 1bpp shape and keeps the
 colours.
 
-Art: indexed PNGs in hd/art/ (see docs/notes/hd-graphics.md), added as "full" entries.
+Redrawn tiles: build/hd/tiles.bin (tools/hdart.py, docs/notes/hd-graphics.md), added as "full" entries.
 """
 import argparse
 import os
 import struct
 import sys
+
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adtext  # noqa: E402
@@ -40,6 +43,9 @@ FONT8_SKIP = set("―’")
 # One-cell symbols of both fonts set as several letters of the typeface (the
 # pixel "Ⅳ" of "PzKwⅣF2" and the stacked "㎜" sat below the baseline of the letters around them).
 SYMBOLS = set("ⅡⅢⅣⅥⅦⅧⅨ㎜㎏")
+# Rows the port adds to the game's menus (recomp/game/ad_extra.c), two cells each; the program carries the 1x glyphs.
+WORDS = "格纳出击载具上车下车配炮"
+WORDS_H = os.path.join(ROOT, "recomp", "game", "ad_words.h")
 
 
 def config():
@@ -74,6 +80,9 @@ _orig_set_text, _orig_cells_of = tr.set_text, tr.cells_of
 
 
 def set_text(text, glyphs, space=tr.SPACE_WIDTH):
+    if hasattr(glyphs, "layout"):        # Chinese
+        one, four = glyphs.layout(text)
+        return [Col(c, four[i * SCALE:(i + 1) * SCALE]) for i, c in enumerate(one)]
     cols = _orig_set_text(text, glyphs, space)
     if not hasattr(glyphs, "hd"):
         return cols                      # game glyphs (tile pictures): no HD text
@@ -100,14 +109,8 @@ QUARTERS = ((0, 0), (8, 0), (0, 8), (8, 8))   # font and VRAM order: TL TR BL BR
 def hd_cell(hdcols):
     """4x quarters (TL TR BL BR, each (8*SCALE)^2 texels 0/1) from 16*SCALE 4x columns."""
     side = 8 * SCALE
-    out = []
-    for ox, oy in QUARTERS:
-        hd = bytearray(side * side)
-        for y in range(side):
-            for x in range(side):
-                hd[y * side + x] = (hdcols[ox * SCALE + x] >> (oy * SCALE + y)) & 1
-        out.append(bytes(hd))
-    return tuple(out)
+    a = np.unpackbits(np.array(hdcols, dtype="<u8").view(np.uint8).reshape(2 * side, 8), axis=1, bitorder="little").T
+    return tuple(a[oy * SCALE:oy * SCALE + side, ox * SCALE:ox * SCALE + side].tobytes() for ox, oy in QUARTERS)
 
 
 def add_cell(cell, hdcols):
@@ -188,6 +191,33 @@ def collect_8x8(jp):
     return shapes
 
 
+def words_header():
+    data = b"".join(_orig_cells_of(typeface.HanFont(WORDS).layout(WORDS)[0]))
+    lines = "".join("    " + ", ".join(f"0x{b:02X}" for b in data[i:i + 16]) + ",\n" for i in range(0, len(data), 16))
+    return (f"/* Made by tools/hdpack.py words. 16x16 glyphs, two per word: "
+            f"{', '.join(WORDS[i:i + 2] for i in range(0, len(WORDS), 2))}. */\n"
+            f"static const uint8_t s_word[{len(data)}] = {{\n{lines}}};\n")
+
+
+def collect_words():
+    if open(WORDS_H, encoding="utf-8").read() != words_header():
+        sys.exit(f"{WORDS_H} is out of date: tools/hdpack.py words")
+    cells_of(set_text(WORDS, typeface.HanFont(WORDS)))
+
+
+def collect_graphics():
+    """Full entries for the intro pictures with Chinese lettering (translate_rom.letter_graphic)."""
+    fulls, texts = {}, tr.load_language(ROOT, "zh")["graphics"]
+    han = typeface.HanFont(tr.han_text(tr.load_language(ROOT, "zh")))
+    for g in tr.load_scripts(ROOT)[4]:
+        if g["name"] in texts:
+            one, four = han.layout(texts[g["name"]])
+            for (_, small), (_, big) in zip(tr.lettering(g, one), tr.lettering(g, four, SCALE)):
+                if any(map(any, small)):
+                    fulls[tr.tile_bytes(small)] = (SCALE, b"".join(map(bytes, big)))
+    return fulls
+
+
 def adtext_cell(px):
     data = bytearray()
     for ox, oy in QUARTERS:
@@ -210,14 +240,14 @@ def collect_text(jp_rom):
 
 def text_entries():
     """Cell entries (33-byte key → 4x quarter) in both polarities; majority 4x per cell."""
-    out, conflicts = {}, 0
+    out, conflicts, flip = {}, 0, bytes([1, 0]) + bytes(254)
     for cell, hds in CELLS.items():
         hd = max(hds.items(), key=lambda kv: kv[1])[0]
         conflicts += len(hds) > 1
         inv = bytes(255 - b for b in cell)
         for q in range(4):
             out[cell + bytes([q])] = hd[q]
-            out.setdefault(inv + bytes([q]), bytes(1 - b for b in hd[q]))
+            out.setdefault(inv + bytes([q]), hd[q].translate(flip))
     return out, conflicts
 
 
@@ -238,17 +268,13 @@ def write_pack(path, cells, fulls, shapes=None):
 
 def bits(texels):
     """0/1 texels → bytes, MSB first."""
-    out = bytearray(len(texels) // 8)
-    for i, t in enumerate(texels):
-        if t:
-            out[i >> 3] |= 0x80 >> (i & 7)
-    return bytes(out)
+    return np.packbits(np.frombuffer(bytes(texels), np.uint8) != 0).tobytes()
 
 
-def load_art():
-    """Full entries from hd/art (filled in by hd_art.py import)."""
+def load_tiles():
+    """Full entries (filled in by hdart.py import)."""
     fulls = {}
-    path = os.path.join(ROOT, "build", "hd", "art.bin")
+    path = os.path.join(ROOT, "build", "hd", "tiles.bin")
     if os.path.exists(path):
         d = open(path, "rb").read()
         pos = 0
@@ -261,18 +287,25 @@ def load_art():
 
 
 def cmd_build(args):
-    jp = config().get("ROM_JP_PATH")
+    jp = args.rom or config().get("ROM_JP_PATH")
     if not jp or not os.path.exists(jp):
-        sys.exit("ROM_JP_PATH missing in config.env")
+        sys.exit("no Japanese ROM: --rom, or ROM_JP_PATH in config.env")
     print("Replaying the translation build with 4x glyphs …", flush=True)
     collect_text(jp)
     collect_fixed(open(jp, "rb").read())
+    collect_words()
     cells, conflicts = text_entries()
     shapes = collect_8x8(open(jp, "rb").read())
-    fulls = load_art()
+    fulls = {**collect_graphics(), **load_tiles()}
     write_pack(args.out, cells, fulls, shapes)
     print(f"{args.out}: {len(CELLS)} text cells ({conflicts} with differing 4x versions, majority used), "
           f"{len(cells)} cell entries, {len(shapes) // 2} 8x8 glyphs, {len(fulls)} art tiles")
+
+
+def cmd_words(args):
+    with open(WORDS_H, "w", encoding="utf-8", newline="\n") as f:
+        f.write(words_header())
+    print(WORDS_H)
 
 
 def cmd_preview(args):
@@ -302,11 +335,13 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--out", default=OUT)
+    b.add_argument("--rom")
+    sub.add_parser("words")
     p = sub.add_parser("preview")
     p.add_argument("text", nargs="+")
     p.add_argument("--font", default="big", choices=["big", "small"])
     args = ap.parse_args()
-    {"build": cmd_build, "preview": cmd_preview}[args.cmd](args)
+    {"build": cmd_build, "preview": cmd_preview, "words": cmd_words}[args.cmd](args)
 
 
 if __name__ == "__main__":

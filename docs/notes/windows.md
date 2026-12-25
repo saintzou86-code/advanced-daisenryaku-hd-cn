@@ -8,8 +8,7 @@ upstream's Sonic CD release is Windows x64). The bash tools run unchanged in **G
 **Status: the tr build compiles with MSVC and plays on Windows 11** (`tools\win build|run --rom
 tr`, Direct3D 11 renderer, an 8BitDo pad, sound): a session of 104 180 frames (intro, soft reset,
 a save from the Mac loaded, a new map, battles in both directions, saving) interpreted nothing and
-left all four miss files empty. `tools\win release_windows` builds the folder and the zip and
-passes its smoke test. Still unchecked on Windows: see "To check on the PC" below. On the Mac
+left all four miss files empty. `tools\package.ps1` builds the folder and the zip and tests them. Still unchecked on Windows: see "To check on the PC" below. On the Mac
 `tools/wincheck.sh` cross-builds both executables with mingw-w64 as a compile check.
 
 ## What runs where
@@ -18,14 +17,23 @@ passes its smoke test. Still unchecked on Windows: see "To check on the PC" belo
 |---|---|---|
 | framework checkout, patches, recompiler, C generation, compile | yes | yes (generation is part of the CMake build, `GenesisRecomp.exe`) |
 | jp / en builds | yes | yes |
-| translated ROM `build/rom/ad-tr.md` (`translate_rom.py`) | yes | **no** – the typeface is rasterised with CoreText (`tools/hd/glyphs.swift`) |
-| HD pack `build/hd/pack.bin` (`hdpack.py`) | yes | **no** – same reason |
+| translated ROM `build/rom/ad-tr.md` (`translate_rom.py`) | yes | yes |
+| HD pack `build/hd/pack.bin` (`hdpack.py`), HD art `build/hd/art.bin` (`build_art.py`) | yes | yes |
 | game, framework tests, release folder | yes | yes |
 
-So for tr: make the ROM and the HD pack on the Mac (`tools/build.sh --rom tr`, `tools/hdpack.py
-build`), copy both to the PC. `build.sh` on a machine without `swift` uses an existing
-`build/rom/ad-tr.md` as it is (it says so); without one it tries `translate_rom.py` and fails.
-Copy them again after every change to the translation or the HD text.
+The tools that set text need Python 3.11+ with Pillow and NumPy: `%LOCALAPPDATA%\ad-hd-venv` when it exists, else `python`
+(`python -m venv "%LOCALAPPDATA%\ad-hd-venv"`, then `Scripts\pip install pillow numpy` in it).
+
+**Everything with one command**, without Git Bash and `config.env` (the framework is fetched to `..\segagenesisrecomp` at the
+pinned commit and patched when it is not there):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Rom "path\to\the Japanese ROM.md"
+```
+
+It makes the translated ROM (10 s), the HD pack (20 s), the HD art (8 minutes, only when a source is newer; otherwise just the
+lettering) and the program in `build\recomp-tr` (1–3 minutes; `-Release`: `build\release-tr`). `-Only rom|pack|art|text|program`
+does one step. Then `play-hd.bat` plays with everything in `build\play`. `tools\package.ps1` makes a folder and a zip for players (below).
 
 ## Install on the PC (once)
 
@@ -77,8 +85,7 @@ ROM_VARIANT=tr
 RECOMPILER_DIR="C:/RecompProject/segagenesisrecomp"
 ```
 
-From the Mac (USB stick, network share): the JP ROM to `_roms\`, `build/rom/ad-tr.md` to
-`build\rom\`, `build/hd/pack.bin` to `build\hd\`. To continue a save game:
+The JP ROM goes to `_roms\`. To continue a save game from another machine:
 `build/recomp-tr/ad-tr.srm` to `build\recomp-tr\` (after the first build).
 
 ## Build and play
@@ -98,44 +105,53 @@ Bypass`, so no PowerShell policy has to change). The first build compiles the wh
 program and takes a while.
 
 Save game, `settings.ini`, `ad-port.ini`, miss logs and `run.log` are in `build\recomp-tr\`
-as on the Mac. Videos (L3) go to `build\video\` (release: `%APPDATA%\Advanced
-Daisenryaku\video\`); ffmpeg must be on PATH; the encoder is `libx264`,
+as on the Mac. Videos (L3) go to `build\video\` (release: `video\` in the data folder); ffmpeg must be on PATH; the encoder is `libx264`,
 `AD_REC_CODEC=h264_nvenc` uses an NVIDIA GPU. Recording runs at full speed (`controls.md`).
 
 ## Windows version for players
 
 ```powershell
-tools\win release_windows            # [--no-hd] [--no-test] [--version X.Y.Z]
+powershell -ExecutionPolicy Bypass -File tools\build.ps1                          # ROM, HD pack, art
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Only program -Release   # build\release-tr
+powershell -ExecutionPolicy Bypass -File tools\package.ps1                        # [-Name ...] [-NoTest]
 ```
 
-Builds `build\release\Advanced Daisenryaku\` and `AdvancedDaisenryaku-<version>-windows-x64.zip`:
+`package.ps1` builds the launcher and makes `build\release\AD-HD-CN-v<version>-windows-x64\`, a zip of it and a list
+(`.txt`) with the size and SHA-256 of every file. The version is `project(... VERSION ...)` in `recomp/CMakeLists.txt`, counted
+apart from upstream's.
 
 ```
-Advanced Daisenryaku\
-  Advanced Daisenryaku.exe   launcher (release/windows/launcher.c, CMake target ADLauncher)
-  ADRecomp.exe, SDL2.dll     the game (release build, build\release-tr\)
-  translation.bps            patch JP ROM → translated ROM (as in the Mac app)
-  pack.bin                   HD pack (left out with --no-hd)
-  settings.ini, README.txt, LICENSE, THIRD-PARTY-LICENSES.md, SDL-LICENSE.txt
+Advanced Daisenryaku HD CN.exe   launcher (release/windows/launcher.c, CMake target ADLauncher)
+ADRecomp.exe, SDL2.dll           the game (release build)
+translation.bps                  patch JP ROM -> translated ROM
+pack.bin, art.bin                HD text, HD art and Chinese names
+settings.ini                     controls, copied to the data folder once
+使用说明.txt                      the player's guide (release/windows/zh)
+LICENSE.txt, NOTICE.txt          this repository's
+licenses\                       framework, SDL2, fonts and every component in the binaries, full texts
 ```
 
-The launcher does what the Mac launcher does (`release.md`): data folder
-`%APPDATA%\Advanced Daisenryaku` (`AD_USER_DIR` overrides), asks once for the JP ROM (file
-dialog; `AD_ROM` for tests), checks size and CRC32, applies the patch, remembers the source in
-`rom-source.txt`, seeds `settings.ini`, sets `GENESIS_USER_DIR`, `GENESIS_HD_PACK`,
-`GENESIS_NO_LAUNCHER` and starts `ADRecomp.exe`; it waits for the game and returns its exit
-code. It is a GUI program: started from Explorer there is no console window, and the output of
-launcher and game goes to `run.log` in the data folder. With the HD pack it sets
-`GENESIS_HD_MARGIN=39`, so the release is 16:9 like `tools\win run` (a margin set in the
-environment wins; without `pack.bin` the picture stays 4:3), as the Mac app. CRC32, BPS and the ROM steps are shared with the Mac launcher
-(`release/common/rompatch.h`).
+The launcher does what the Mac launcher does (`release.md`): data folder `%APPDATA%\Advanced Daisenryaku HD CN`
+(`AD_USER_DIR` overrides; upstream's version uses another one, so both can be installed), asks once for the JP ROM (file
+dialog; `AD_ROM` for tests), checks size and CRC32 (a wrong file: both values of it and of the right one), applies the
+patch, remembers the source in `rom-source.txt`, seeds `settings.ini`, sets `GENESIS_USER_DIR`, `GENESIS_HD_PACK`,
+`GENESIS_HD_MARGIN=39` (16:9), `GENESIS_NO_LAUNCHER` and `AD_LANG_DEFAULT=zh` and starts `ADRecomp.exe`; it waits for the game
+and returns its exit code. Values set in the environment win. Its messages are Chinese and go through the UTF-16 functions.
+Started from Explorer there is no console window, and the output of launcher and game goes to `run.log` in the data folder.
+No `ad-port.ini` is shipped: a new player has the defaults of the code.
 
-Both executables carry `release/windows/utf8.manifest` (UTF-8 as the process code page,
-Windows 10 1903+), so paths with non-ASCII letters (a user name in `%APPDATA%`) work with
-`fopen`. The script refuses to package a ROM, save, log, `.pdb`, `debug.ini` or `GenesisRecomp`,
-and runs a smoke test like `release.sh` (launcher with `AD_ROM` in a scratch folder, 600 frames,
-ROM identical, no misses). Not signed: SmartScreen warns on other PCs ("More info" → "Run
-anyway") until the files are signed with a code-signing certificate.
+Both executables carry `release/windows/utf8.manifest` (UTF-8 as the process code page, Windows 10 1903+), so paths with
+non-ASCII letters (a user name in `%APPDATA%`) work with `fopen`.
+
+`tools/audit_release.py` refuses a ROM, save, log, `.pdb`, `debug.ini`, `GenesisRecomp` and samples of the ROM's data in any
+file, also paths of the build PC and the user's and computer's name (8 and 16 bits per character); it then unpacks the zip to a
+folder with a Chinese name and starts the launcher: wrong ROM refused, ROM identical to `build/rom/ad-tr.md`, 900 frames in
+Chinese with the HD art, no misses. `tools/test_launcher.py FOLDER --rom JP_ROM` goes through the launcher's dialogs unseen. The release build contains no path of the build PC (no `/PDBALTPATH` or `/d1trimfile` needed: no PDB,
+no `__FILE__` in it).
+
+Not signed: SmartScreen warns ("More info" -> "Run anyway") until the files are signed with a code-signing certificate.
+Windows Defender blocked an earlier `-Release` build as `Wacatac.B!ml` on 23.12.2026, a guess of its machine learning; the package of
+24.12.2026 is clean (`MpCmdRun -Scan -ScanType 3 -File ... -DisableRemediation`). Scan every package before it goes out.
 
 ## What the port changes for Windows
 
@@ -155,8 +171,7 @@ anyway") until the files are signed with a code-signing certificate.
 - `ad_record.c`: `_popen(…, "wb")` (binary pipe), `_mkdir`, no `SIGPIPE`, ffmpeg from PATH,
   `libx264`; `AD_REC_CODEC` chooses the encoder on both systems.
 - Scripts: `rom_select.sh` sets `AD_WINDOWS`, `EXE=.exe`, `PYTHON` and turns `ROOT` into `C:/…`
-  (`pwd -W`); `build.sh` copies the ROM instead of a symlink, uses `cl`, skips the translation
-  without `swift`; `recompiler_update.sh` finds `GenesisRecomp.exe` and the SDL2 package for the
+  (`pwd -W`); `build.sh` copies the ROM instead of a symlink, uses `cl`, `recompiler_update.sh` finds `GenesisRecomp.exe` and the SDL2 package for the
   tests.
 - Unchanged and portable already: the data-folder code (`GENESIS_USER_DIR` + `/`, which Windows
   accepts), the game fiber (minicoro's Win64 switch, which also moves the TIB stack bounds), the
@@ -182,14 +197,10 @@ updates the TIB stack limits on every switch). F10 / F9 in play, fast-forward on
 trigger. Restart needs a map begun with a build that has it (or a save made since); with an
 older save the row stays "Give up", which does nothing in the campaign (`campaign.md`).
 
-`tools\win release_windows`: folder and zip as listed above, `ADRecomp.exe` identical to
-`build\release-tr\`; smoke test passed (launcher with `AD_ROM`, ROM patched identically, 600
-frames, no misses). Both executables import only system DLLs and `SDL2.dll` (static C runtime:
-no Visual C++ Redistributable needed). The zip unpacked with the download mark
-(`Zone.Identifier`, ZoneId 3) and started from Explorer on the build PC: SmartScreen warning,
-ROM question, a wrong file (message, Cancel quits), the JP ROM, play / save / load, no question
-on the next start; `ad-tr.md` deleted and the ROM moved → asked again. The launcher shows the
-icon 大 (`release.md`, "Icon").
+The package: both executables import only system DLLs and `SDL2.dll` (static C runtime: no Visual C++ Redistributable needed).
+Upstream's launcher, which this one is made from, was tried from Explorer with the download mark: SmartScreen warning, ROM question, a
+wrong file, play / save / load, no question on the next start; `ad-tr.md` deleted and the ROM moved -> asked again. The dialogs in
+their Chinese form are checked by `tools/test_launcher.py` on a desktop of their own: question, file dialog, wrong ROM, right ROM, game.
 
 `drive.py` and `textscan.py debug on|off` work in Git Bash on Windows (screenshots through the
 debug server).

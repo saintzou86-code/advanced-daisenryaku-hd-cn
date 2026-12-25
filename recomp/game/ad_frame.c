@@ -20,6 +20,7 @@
 extern uint8_t g_rom[0x400000];
 extern uint8_t g_ram[0x010000];
 
+#include "ad_hd.h"                     /* ad_fade_tables */
 int ad_mapzoom_active(void);            /* ad_mapzoom.c: zoomed map on screen (lines 8–167) */
 
 /* ---- RAM / ROM (docs/notes/frame.md) ---- */
@@ -253,6 +254,7 @@ static const uint32_t *pillar(int nation, int layout, int width)
 /* ---- what to show ---- */
 static int s_enabled = -1;
 static int s_show, s_layout, s_left, s_right, s_bright;     /* state of the frame being drawn */
+static uint8_t s_fade[3][256];
 
 static uint32_t be32(unsigned a) { return (uint32_t)g_ram[a] << 24 | (uint32_t)g_ram[a + 1] << 16 | (uint32_t)g_ram[a + 2] << 8 | g_ram[a + 3]; }
 
@@ -288,22 +290,12 @@ static int side_x(unsigned base)
     }
     return n ? sum / n : -1000;
 }
-/* Brightness 0–256 of the screen: the brightest colour component in CRAM. The game fades by
- * scaling its palette, so the frame fades with it. */
-static int screen_brightness(const GVDP *v)
-{
-    if (!gvdp_display_enabled(v)) return 0;
-    unsigned m = 0;
-    for (int i = 0; i < GVDP_CRAM_ENTRIES; i++) {
-        unsigned c = v->cram[i];
-        for (int k = 0; k < 3; k++, c >>= 3) if ((c & 7u) > m) m = c & 7u;
-    }
-    return (int)(m * 256u / 7u);
-}
+unsigned ad_battle_count(void);         /* ad_hd.c */
+int ad_battle_bombing(void);
 static void frame_state(const GVDP *v)
 {
     unsigned screen = g_ram[RAM_SCREEN];
-    s_bright = screen_brightness(v);
+    s_bright = ad_fade_tables(v, s_fade);
     s_layout = ad_mapzoom_active() ? L_MAP : L_FULL;
     s_show = 1;
     /* No scenario loaded: V-int mode 6 is the intro before the first menu (no frame) and the
@@ -323,14 +315,16 @@ static void frame_state(const GVDP *v)
      * (x 290–530), the defender's from the left (below 50); a side without objects (a ranged
      * attack shows only its target) is placed by its own objects. The countries are kept: $FFCD04
      * and the V-int mode leave their battle values for single frames while the battle runs (the
-     * text routine borrows $FFCD04), so the battle only counts as over after BATTLE_HOLD frames
-     * without them (the screen is black by then). */
+     * text routine borrows $FFCD04), so ad_battle_count (ad_hd.c) tells when a new one begins. */
     enum { BATTLE_HOLD = 12 };
     static int in_battle, away, bl, br;
+    static unsigned count;
     if ((screen == 0x46 || screen == 0x66) && g_ram[RAM_VINT_MODE] == 4) {
         away = 0;
+        if (count != ad_battle_count()) in_battle = 0;
         if (!in_battle) {
             int a = battle_army(RAM_BATTLE_A), d = battle_army(RAM_BATTLE_D);
+            if (ad_battle_bombing()) a = d = g_ram[RAM_ARMY] & 7;   /* the records are those of the last fight */
             int ax = side_x(RAM_OBJECTS_A), dx = side_x(RAM_OBJECTS_D);
             if (a >= 0 && d >= 0 && (ax > -1000 || dx > -1000)) {
                 int a_left = ax > -1000 && dx > -1000 ? ax < dx
@@ -338,6 +332,7 @@ static void frame_state(const GVDP *v)
                 bl = army_nation((unsigned)(a_left ? a : d));
                 br = army_nation((unsigned)(a_left ? d : a));
                 in_battle = 1;
+                count = ad_battle_count();
                 fprintf(stderr, "[ADS] Battle: attacker army %d (x %d) %s, defender army %d (x %d)\n",
                         a, ax, a_left ? "left" : "right", d, dx);
             }
@@ -359,14 +354,13 @@ static void margin_hook(void *user, const GVDP *v, int line, int sub, int scale,
     if (!pl || !pr) return;
     int y = (line * scale + sub) * RS / scale;
     pl += y * RW; pr += y * RW;
-    unsigned k = (unsigned)s_bright;
     for (int x = 0; x < px; x++) {
         int d = x * RS / scale;                     /* distance from the picture's edge */
         uint32_t a = pl[d], b = pr[d];
         if (a != NOT_DRAWN)
-            left[px - 1 - x] = 0xFF000000u | ((a >> 16 & 255u) * k >> 8) << 16 | ((a >> 8 & 255u) * k >> 8) << 8 | ((a & 255u) * k >> 8);
+            left[px - 1 - x] = 0xFF000000u | (uint32_t)s_fade[0][a >> 16 & 255u] << 16 | (uint32_t)s_fade[1][a >> 8 & 255u] << 8 | s_fade[2][a & 255u];
         if (b != NOT_DRAWN)
-            right[x] = 0xFF000000u | ((b >> 16 & 255u) * k >> 8) << 16 | ((b >> 8 & 255u) * k >> 8) << 8 | ((b & 255u) * k >> 8);
+            right[x] = 0xFF000000u | (uint32_t)s_fade[0][b >> 16 & 255u] << 16 | (uint32_t)s_fade[1][b >> 8 & 255u] << 8 | s_fade[2][b & 255u];
     }
 }
 

@@ -62,6 +62,10 @@ Drawback: a large, fast-moving framework – hence the pin.
 | `0013-msvc-hd-bit-counts` | `hd_popcount/ctz/clz` in `genesis_vdp.c` instead of the GCC builtins of patch 0007: MSVC has none | `windows.md` |
 | `0014-windows-dpi-awareness` | SDL DPI hints before `SDL_Init` on Windows: renders at the display's physical resolution under display scaling instead of being stretched (blurred) by Windows | `windows.md` |
 | `0015-vdp-ignore-data-write-in-read-mode` | a data-port write while the VDP is set to a read code (VRAM/CRAM/VSRAM read) stores nothing, the address still advances (as Genesis Plus GX); before, it went to VRAM | `graphics.md` (rain dots) |
+| `0016-hd-full-colour-row-and-text-hooks` | hooks for full-colour rows, text and covered lines; smoothed tiles | `hd-art.md` |
+| `0017-hd-rows-parallel-and-display-pacing` | HD rows of one VDP state drawn on several threads (`g_hd_parallel`); one clock for pacing: the vblank at ~60 Hz, no vsync on slower displays | `hd-art.md`, "Speed" |
+| `0018-game-menu-and-states-keep-sram` | `host_menu.h`: Esc opens a menu of the game; `state_keeps_sram`: loading a state leaves the battery RAM alone | `controls.md`, `saving.md` |
+| `0023-faster-main-cpu` | with `main_cpu_divisor` > 1 RAM and ROM accesses skip the bus model while the slice's budget cannot be spent; battery RAM check by words | `controls.md`, "Thinking" |
 
 Upstream already has what earlier patches did: shadow/highlight priority for transparent pixels
 (`graphics.md`) and always-mapped cartridge SRAM above the ROM end.

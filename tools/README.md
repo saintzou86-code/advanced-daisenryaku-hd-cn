@@ -6,8 +6,8 @@ Build and start the game, with ROM variant `jp` (original), `en` (Nebelwurfer pa
 (our translation, generated from `jp`, see translate_rom.py below).
 Reads `ROM_JP_PATH`, `ROM_EN_PATH`, `ROM_VARIANT` (default) and `RECOMPILER_DIR` from `config.env`.
 Needs cmake, ninja, sdl2 (`brew install cmake ninja sdl2 uv`). The ROM selection lives in `tools/rom_select.sh`.
-On Windows both run in Git Bash through `tools\win` (below); tr there uses the `build/rom/ad-tr.md`
-made on the Mac when `swift` is missing.
+The tr ROM needs Python with Pillow and NumPy. On Windows both run in Git Bash through `tools\win` (below);
+`tools\build.ps1` builds everything there without it.
 
 | Call | Effect |
 |---|---|
@@ -25,7 +25,7 @@ the game phase is marked in the game window with keys `0`–`2`, battles with `3
 (`docs/notes/phases.md`).
 
 Environment variables for the game: `AD_CAMPAIGN_START=YY.M.D` (the campaign's first map starts on that date, e.g. `45.4.30`, so later units are on offer; in the game the title menu's row "CAMPAIGN START 1939" chooses the year; `docs/notes/campaign.md`), `AD_AUTO_FF` (automatic fast-forward during enemy turns,
-default 128, `0` = off for this launch; in the game System menu → System → "Fast enemy turn" / "Enemy battles", kept in `ad-port.ini`), `AD_FF_LOG=1` (log every change of its speed), `AD_LANG=en|de|fr|es|jp` (tr: start in English, German, French, Spanish or Japanese; in the game System menu → System → "Language", kept in `ad-port.ini`; `docs/notes/translation-rom.md`), `GENESIS_FF_MAX` (fast-forward maximum), see `docs/notes/controls.md`.
+default 128, `0` = off for this launch; in the game System menu → System → "Fast enemy turn" / "Enemy battles", kept in `ad-port.ini`), `AD_FF_LOG=1` (log every change of its speed), `AD_LANG=en|de|fr|es|zh|jp` (tr: start in that language; in the game System menu → System → "Language", kept in `ad-port.ini`; `docs/notes/translation-rom.md`), `GENESIS_FF_MAX` (fast-forward maximum), see `docs/notes/controls.md`.
 
 Useful runner arguments: `--max-frames N` (quit after N frames), `--turbo` (no frame limiter),
 `--fresh-evidence` (start miss logs afresh). Miss logs (`dispatch_misses.toml` etc.)
@@ -38,7 +38,7 @@ development build (`build/recomp-tr/`) is not touched.
 
 | Call | Effect |
 |---|---|
-| `tools/release.sh [--no-hd] [--no-test] [--version X.Y.Z]` | release build of `tr` in `build/release-tr/`, BPS patch, launcher, `build/release/Advanced Daisenryaku.app` + zip; audit (no ROM inside), ad-hoc signature, smoke test (600 frames in a scratch data folder; needs that no game is running) |
+| `tools/release.sh [--no-hd] [--no-test] [--version X.Y.Z]` | release build of `tr` in `build/release-tr/`, BPS patch, launcher, `build/release/Advanced Daisenryaku HD CN.app` + zip; audit (no ROM inside), ad-hoc signature, smoke test (600 frames in a scratch data folder; needs that no game is running) |
 | `tools/sdl2_macos.sh [--force]` | build SDL2 2.32.10 for arm64, macOS 11 (`MACOS_MIN`) into `build/sdl2-macos/` (downloads the pinned source once, checks its SHA-256); called by `build.sh --release`, so the app runs on macOS 11 and newer |
 | `tools/build.sh --rom tr --release` | only the release build of the game (no debug server, no reverse-debug ring) |
 | `tools/bps.py create SOURCE TARGET PATCH` | BPS patch that turns SOURCE into TARGET |
@@ -46,22 +46,23 @@ development build (`build/recomp-tr/`) is not touched.
 | `tools/bps.py info PATCH` | sizes, CRC32 values, how many bytes are in the patch itself |
 
 Environment for `release.sh`: `BUNDLE_ID`, `CODESIGN_IDENTITY` (default ad hoc). For the app:
-`AD_USER_DIR` (data folder instead of `~/Library/Application Support/Advanced Daisenryaku`),
+`AD_USER_DIR` (data folder instead of `~/Library/Application Support/Advanced Daisenryaku HD CN`),
 `AD_ROM` (JP ROM instead of the file dialog).
 
-## win.cmd / win_tool.ps1, release_windows.sh, wincheck.sh – Windows
+## win.cmd / win_tool.ps1, package.ps1, wincheck.sh – Windows
 
 Setup on the PC, what runs where, unchecked points: `docs/notes/windows.md`.
 
 | Call | Effect |
 |---|---|
 | `tools\win TOOL [ARGS]` (Windows, PowerShell or cmd) | set up the MSVC x64 environment (vswhere, `Launch-VsDevShell.ps1`), check `cl`/`cmake`/`ninja`/`git`/`python`, run `tools/TOOL.sh ARGS` in Git Bash; `tools\win bash` = an interactive Git Bash with that environment |
-| `tools\win release_windows [--no-hd] [--no-test] [--version X.Y.Z]` | release build of `tr` + launcher, BPS patch, folder `build/release/Advanced Daisenryaku/` + zip; audit (no ROM inside), smoke test (600 frames, scratch data folder) |
+| `powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Name ...] [-NoTest]` | launcher, BPS patch, folder `build/release/AD-HD-CN-v<version>-windows-x64/`, zip and list with SHA-256, from what `build.ps1` and `build.ps1 -Only program -Release` made; audit and test by `audit_release.py` |
+| `python tools/audit_release.py FOLDER\|ZIP --rom JP_ROM [--run --target TR_ROM] [--word NAME ...]` | refuses ROMs, saves, logs, ROM data and anything that names the build PC or its user; `--run` unpacks a zip and starts it; `--list` prints sizes and SHA-256 |
 | `powershell -ExecutionPolicy Bypass -File tools\make_icon.ps1 [-Mac] [-Preview]` (Windows) | draw the icons (大 in the title logo's colours): without `-Mac` the launcher icon `release/windows/icon.ico` (16–256 px), with `-Mac` the Mac app's `release/macos/AppIcon.iconset` (rounded red square, 16–1024 px; `tools/release.sh` turns it into `AppIcon.icns`); `-Preview` writes preview PNGs, not for the repo; run again only to change an icon (`docs/notes/release.md`, "Icon") |
 | `tools/wincheck.sh [--rom jp\|en\|tr]` (Mac) | cross-build `ADRecomp.exe` and the launcher with mingw-w64 (`brew install mingw-w64`) into `build/wincheck-<variant>/`: a compile check of the Windows branches without a PC (GCC, not MSVC) |
 
 Environment for the scripts: `PYTHON` (default `python3`, on Windows `python`). For the Windows
-launcher: `AD_USER_DIR` (data folder instead of `%APPDATA%\Advanced Daisenryaku`), `AD_ROM`.
+launcher: `AD_USER_DIR` (data folder instead of `%APPDATA%\Advanced Daisenryaku HD CN`), `AD_ROM`.
 
 ## adtext.py / translate_rom.py – text and translation
 
@@ -76,11 +77,11 @@ Character map `translation/charmap.txt`, scripts `translation/script/*.toml`, gl
 | `tools/adtext.py briefings ROM` | unpack and print the campaign briefings and result texts (LZSS blocks, `docs/notes/briefings.md`) |
 | `tools/srm_convert.py to-emu PORT.srm OUT.srm [--full]` | port save → emulator save (32 KiB odd bytes; `--full` 64 KiB) (`docs/notes/saving.md`) |
 | `tools/srm_convert.py to-port EMU.srm OUT.srm` | emulator save (32 KiB, or up to 64 KiB, also trimmed Genesis Plus GX files) → port layout (64 KiB) |
-| `tools/srm_convert.py names IN.srm OUT.srm --from EN_ROM --to build/rom/ad-tr.md` | replace the names a save holds from another ROM (army and scenario names are copied into the save, e.g. EN "Germany") by the target ROM's names, recompute the slot checksums; layout kept |
+| `tools/srm_convert.py names IN.srm OUT.srm --from OLD_ROM --to build/rom/ad-tr.md [--mapstart IN.bin OUT.bin]` | a save made with another ROM or an older build: replace the scenario and army names it holds by this ROM's, keep checksums, hangar and map start right (`docs/notes/saving.md`, "A save from another build") |
 | `tools/nemesis.py unpack ROM ADDR OUT` | unpack Nemesis-packed tiles (game decompressor `$005B1E`, `docs/notes/graphics.md`) to raw 4 bpp tiles |
 | `tools/nemesis.py pack IN OUT` | pack raw tiles (plain or XOR mode, whichever is smaller; round trip checked) |
 | `tools/translate_rom.py JP_ROM --measure` | width of every English line against its budget, nothing written |
-| `tools/translate_rom.py JP_ROM OUT [--game-font]` | write the translated 3 MiB ROM (`tools/build.sh --rom tr` does this itself); text set by the typeface (`tools/hd/typeface.py`, needs macOS), `--game-font` = the game's pixel fonts; also adds the great-victory date to the campaign turn screen (`docs/notes/campaign.md`); further languages from `translation/<code>/*.toml` (German `de`, French `fr`, Spanish `es`) go into the ROM's language block, and the build lists every string that does not fit its box (`docs/notes/translation-rom.md`) |
+| `tools/translate_rom.py JP_ROM OUT [--game-font]` | write the translated 3 MiB ROM (`tools/build.sh --rom tr` does this itself); text set by the typeface (`tools/hd/typeface.py`), `--game-font` = the game's pixel fonts; also adds the great-victory date to the campaign turn screen (`docs/notes/campaign.md`); further languages from `translation/<code>/*.toml` (German `de`, French `fr`, Spanish `es`, Chinese `zh`) go into the ROM's language block, and the build lists every string that does not fit its box (`docs/notes/translation-rom.md`) |
 
 Name tables (8x8, 8 characters): `translation/script/names-*.toml`, applied by `translate_rom.py`
 (`docs/notes/translation-rom.md`).
@@ -148,12 +149,13 @@ of samples) with a screenshot and a VDP snapshot. Exit code 1 if Japanese text w
 
 | Call | Effect |
 |---|---|
-| `tools/hdpack.py build` | text from the translation build at 4x (typeface Nunito Sans, `tools/hd/fonts/`, via `tools/hd/typeface.py` / CoreText `tools/hd/glyphs.swift`, the same fonts that set the ROM text) + redrawn art (`build/hd/art.bin`) → `build/hd/pack.bin` |
+| `tools/hdpack.py build` | text from the translation build at 4x (`tools/hd/typeface.py` with Pillow: Nunito Sans, `tools/hd/fonts/`, and Noto Sans SC, the same fonts that set the ROM text) + redrawn tiles (`build/hd/tiles.bin`) → `build/hd/pack.bin` |
+| `tools/hdpack.py words` | the words the port adds to the game's menus → `recomp/game/ad_words.h` |
 | `tools/hdpack.py preview TEXT… [--font small]` | 1x and 4x of a text → `build/hd/preview-*.png` |
 | `tools/hdart.py watch` | collect the tiles on screen while playing (debug server: `tools/textscan.py debug on`) → `assets/hd/catalog.json` |
 | `tools/hdart.py add SNAPSHOT.json…` | the same from saved `vdp_state` dumps |
 | `tools/hdart.py export` | new tiles → screen-shaped sheets `assets/hd/sheets/NNN-A\|B\|S.png` to redraw at 4x |
-| `tools/hdart.py import` | redrawn cells → `build/hd/art.bin` (then `hdpack.py build`) |
+| `tools/hdart.py import` | redrawn cells → `build/hd/tiles.bin` (then `hdpack.py build`) |
 | `tools/hdart.py status` | collected / exported / redrawn |
 
 ## ramphase.py – find game phases in RAM
@@ -229,6 +231,38 @@ screen's VRAM/CRAM: terrain, fog / movement range, units with their marks, the c
 Colours in the PNGs are approximate (CRAM × 36, shadow = half) – for looking only. Default ROM
 `build/rom/ad-tr.md` (`--rom`).
 
+## battle.py – standalone Windows battle preview
+
+Run `battle.bat` in the project root (Python 3.11+ with Tk). Requires the
+debug-capable `build/recomp-jp/ADRecomp.exe`, its SDL2 DLL and the user's
+`../AD-jp-native/ad-jp.md` (Japanese Rev A, CRC32 E0D5E18A).
+Both selectors include all 690 JP unit records. Filter by zero-based ID,
+model or Chinese class (e.g. `369`, `Tiger`, `战斗机`). Duplicate names
+retain separate IDs. Choose attacker, defender and terrain, then select the
+attacker's weapon below its unit selector and press 开始战斗. The list shows
+the original slot, name, ammunition and engagement distance. Changing the
+attacker selects its first available weapon. Try 305 vs 669 to compare the
+37 mm gun and machine gun, or 674 vs 671 at sea.
+
+Weather (`$FFCDAA`) and ground (`$FFCDAB`) are written before the attack: 晴/雨/暴风/雪/大雪, 干燥/泥泞/积雪/冰封.
+
+`battle-hd.bat` (`battle.py --hd`) is the same window for the HD build: it lists only units with a
+battle picture in `build/hd/art.bin` and shows every second frame of the real HD battle. Taking the
+pictures needs about 30 s.
+
+The tool boots scenario 0 offscreen for initialization, replaces two army
+slots with ROM unit data and issues Attack without moving. It places the
+target at the selected weapon's minimum distance. The left
+unit selector always initiates the attack against the right selector, including
+indirect fire. The original game controls screen positions and HUD layout. Terrain
+affects combat, not just scenery. Selection does not override game rules:
+unarmed transports can defend, not initiate an attack. The game chooses
+counterfire. Empty, unloaded, zero-range and counter-only slots are excluded
+from Attack; incompatible targets and separate bombing commands are not simulated.
+The runner uses a temporary directory and a private local port; it does not
+load the player's saves. Playback is silent and shows sampled original frames
+at 2× size. 下一帧 steps one sample, not necessarily one V-int.
+
 ## drive.py – headless test runs through the debug server
 
 Plays the game from boot by a list of steps (buttons, waits, screenshots, RAM/VDP dumps, scenario
@@ -242,3 +276,25 @@ Routes and pitfalls: `docs/notes/work-environment.md` ("Test routes").
 | `tools/drive.py --file STEPS.txt --out DIR` | steps from a file |
 
 More steps: `Z:name` dumps the 8 KiB Z80 RAM (sound driver), `ZS` prints the Z80 registers, `WAV:name` … `WAV:stop` records the sound output (`docs/notes/sound.md`).
+
+## HD build (Windows)
+
+- `build.ps1`: everything from the Japanese ROM: translated ROM, HD pack, art file, program (`build/recomp-tr`; `docs/notes/windows.md`).
+- `package.ps1`: folder and zip for players, only from files made here (above).
+- `readme_images.py`: the pictures of `README.md`.
+- `test_launcher.py FOLDER --rom JP_ROM`: the launcher's dialogs on a desktop nobody sees.
+- `test_save_names.py`: a save of a made-up older build with other names comes into this one by `srm_convert.py names`.
+- `test_languages.py [--offline]`: line breaks and records of every language, the switch in the System settings.
+- `zh_screens.py [--lang CODE] [--only NAME ...]`: HD screenshots of every kind of screen and a contact sheet.
+- `hd/hantext.py`: Chinese names and labels of the 8x8 font for the art file (`docs/notes/hd-art.md`, "Chinese names and labels").
+- `hd/build_art.py`: full-colour art to `build/hd/art.bin` (Pillow, NumPy); vehicles are drawn in `hd/vehicles.py`.
+  `--text` = only the lettering of a finished art file.
+  `--legacy` = without the painted style.
+- `hd/style.py` and `hd/style_icons.py`, `style_battle.py`, `style_map.py`, `style_fields.py`: the painted style (`docs/notes/hd-art.md`, "Style").
+- `hd/try_style.py --parts PART ... --out FILE`: applies single parts of the style to `build/hd/art-legacy.bin`.
+- `hd_session.py`: Python module, an isolated windowless game that starts in a scenario (`docs/notes/hd-art.md`).
+- `hd/raised.py`: the half and fully raised barrels of the guns, called by `hd/build_art.py` (`docs/notes/hd-art.md`, "Raised barrels").
+- `test_hangar.py [name ...]`: the hangar; `large` fills it with 250 units (long list, saves, save state). `test_rewards.py`: rewards for campaign maps.
+- `test_zoc.py [name ...]`: zones of control of aircraft; the shown reach against a flood of its own, moves, fog, march, the computer, the Esc menu row (opens a window).
+- `test_raise.py [case ...] [--out DIR]`: real distant shots; poses, step by step, and the flash at the raised mouth.
+- `test_minimap.py`: the minimap: fog of war, RAM, mouse; `same OTHER` compares `AD_MINIMAP=0` with the build in `build/OTHER`.

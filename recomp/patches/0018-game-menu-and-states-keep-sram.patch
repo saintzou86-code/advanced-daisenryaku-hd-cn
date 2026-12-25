@@ -1,0 +1,196 @@
+diff --git a/runner/game_spec.h b/runner/game_spec.h
+index 784a75f..6f99629 100644
+--- a/runner/game_spec.h
++++ b/runner/game_spec.h
+@@ -183,6 +183,8 @@ typedef struct GameSpec {
+      * consumers finish an interrupted native fade here. NULL dispatches the
+      * saved PC directly through recomp_call_addr. */
+     void      (*call_resume)(uint32_t resume_pc);
++    /* 1 = loading a state leaves the battery RAM alone: progress saved since then stays. */
++    int         state_keeps_sram;
+ 
+     /* Outer game-mode dispatcher PC. If the save-state resume loop
+      * returns because the game changed modes, the restarted host fiber
+diff --git a/runner/host_menu.h b/runner/host_menu.h
+new file mode 100644
+index 0000000..ba65e5f
+--- /dev/null
++++ b/runner/host_menu.h
+@@ -0,0 +1,32 @@
++/*
++ * host_menu.h - a menu supplied by the game, shown by the main loop between two guest frames.
++ *
++ * With g_host_menu set, Escape (or Back + X on a pad) calls it instead of ending the program, and
++ * the runner's own state keys (F1-F9, F7, LB/RB), F10 and Tab are left to the game.
++ */
++#ifndef GENESIS_HOST_MENU_H
++#define GENESIS_HOST_MENU_H
++
++#include <SDL2/SDL.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct RunnerHostMenu {
++    SDL_Window *window;
++    SDL_Renderer *renderer;
++    void (*draw_frame)(SDL_Renderer *renderer);     /* clear and draw the last game picture */
++    const char *settings_path;                      /* settings.ini, in the data folder */
++    int *running;                                   /* 0 ends the program */
++} RunnerHostMenu;
++
++enum { HOST_MENU_NONE, HOST_MENU_OPEN, HOST_MENU_SAVE, HOST_MENU_LOAD };
++extern void (*g_host_menu)(const RunnerHostMenu *menu, int request);
++extern int g_host_menu_request;                     /* set by the game, served before the next frame */
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/runner/main.c b/runner/main.c
+index 9d68329..80d5d20 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -44,6 +44,7 @@
+ #include "png_write.h"
+ #include "runtime_evidence.h"
+ #include "local_states.h"
++#include "host_menu.h"
+ #include "diagnostic_replay.h"
+ 
+ /* =========================================================================
+@@ -1342,9 +1343,12 @@ int runner_load_state_file(const char *path)
+         return 0;
+     }
+     int ok = 1;
++    static uint8_t battery[sizeof g_machine.bus.sram];
++    memcpy(battery, g_machine.bus.sram, sizeof battery);
+     glue_load_state(sf);
+     ok = ok && fread(g_ram, 1, 0x10000, sf) == 0x10000;
+     ok = ok && machine_load_state(sf);
++    if (ok && g_game_spec.state_keeps_sram) memcpy(g_machine.bus.sram, battery, sizeof battery);
+     ok = ok && ym2612_load_state(sf);
+     ok = ok && psg_load_state(sf);
+     ok = ok && fgetc(sf) == EOF && !ferror(sf);
+@@ -2429,6 +2433,48 @@ static void local_states_modal(SDL_Renderer *renderer, SDL_Texture *game,
+     audio_set_playback_enabled(!turbo);
+ }
+ 
++void (*g_host_menu)(const RunnerHostMenu *menu, int request);
++int g_host_menu_request;
++static SDL_Texture *s_last_texture;
++static void draw_last_frame(SDL_Renderer *renderer)
++{
++    SDL_RenderClear(renderer);
++    if (s_hd_texture && s_hd_on && g_hd_frame_w > 0 && g_hd_frame_h > 0) {
++        SDL_Rect hd = { 0, 0, g_hd_frame_w, g_hd_frame_h };
++        SDL_RenderCopy(renderer, s_hd_texture, &hd, NULL);
++    } else {
++        SDL_Rect src = { 0, 0, s_screen_width, s_screen_height };
++        SDL_RenderCopy(renderer, s_last_texture, &src, NULL);
++    }
++}
++static void run_host_menu(SDL_Window *window, SDL_Renderer *renderer, SDL_Texture *game, int *running, int request)
++{
++    RunnerHostMenu menu = { window, renderer, draw_last_frame, NULL, running };
++    char settings[600];
++    snprintf(settings, sizeof settings, "%s", exe_relative("settings.ini"));
++    menu.settings_path = settings;
++    s_last_texture = game;
++    if (request == HOST_MENU_OPEN) audio_set_playback_enabled(0);
++    g_host_menu(&menu, request);
++    (void)gamepad_consume_quicksave();
++    (void)gamepad_consume_quickload();
++    if (request != HOST_MENU_OPEN) return;
++    update_render_logical_size(renderer);           /* the menu may have switched full screen */
++    /* A key that closed the menu must not reach the game. */
++    for (int n = 0; *running && n < 120; n++) {
++        int held = gamepad_overlay_mask() & (GP_OVERLAY_A | GP_OVERLAY_B | GP_OVERLAY_X | GP_OVERLAY_BACK), count = 0;
++        const Uint8 *keys = SDL_GetKeyboardState(&count);
++        for (int k = 0; k < count && !held; k++) held = keys[k];
++        if (!held && !SDL_GetMouseState(NULL, NULL)) break;
++        SDL_Event ev;
++        if (window_wait_event_timeout(&ev, 16)) {
++            gamepad_handle_event(&ev);
++            if (ev.type == SDL_QUIT) *running = 0;
++        }
++    }
++    audio_set_playback_enabled(1);
++}
++
+ static void replay_view(GenesisReplayView *v,int apply)
+ {
+     if(apply) {
+@@ -3624,7 +3670,11 @@ session_begin:;
+ #endif
+             if (ev.type == SDL_QUIT) { running = 0; window_close_requested = 1; break; }
+             if (ev.type == SDL_KEYDOWN) {
+-                if (!ev.key.repeat && !(ev.key.keysym.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
++                if (g_host_menu && ev.key.keysym.sym == SDLK_ESCAPE) {
++                    if (!ev.key.repeat) g_host_menu_request = HOST_MENU_OPEN;
++                    continue;
++                }
++                if (!g_host_menu && !ev.key.repeat && !(ev.key.keysym.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
+                     ev.key.keysym.sym == SDLK_F7) {
+                     overlay_request = 2; continue;
+                 }
+@@ -3665,7 +3715,7 @@ session_begin:;
+                 /* Save states: Shift+F1-F9 = save, F1-F9 = load */
+                 {
+                     int slot = -1;
+-                    if (ev.key.keysym.sym >= SDLK_F1 && ev.key.keysym.sym <= SDLK_F9)
++                    if (!g_host_menu && ev.key.keysym.sym >= SDLK_F1 && ev.key.keysym.sym <= SDLK_F9)
+                         slot = ev.key.keysym.sym - SDLK_F1 + 1;
+                     if (slot >= 1 && slot <= 9) {
+                         int is_save = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+@@ -3686,7 +3736,7 @@ session_begin:;
+                 /* [SND-TRACE] F12 = dump the sound-command lifecycle ring AND
+                  * the [CHIP-TRACE] FM/PSG register-write stream, coincidentally
+                  * so the two snapshots line up for native-vs-oracle A/B. */
+-                if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat && s_hd_available) {
++                if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat && s_hd_available && !g_host_menu) {
+                     if (g_hd_toggle_hook) { g_hd_toggle_hook(); continue; }
+                     s_hd_on = !s_hd_on;
+                     fprintf(stderr, "[HD] %s\n", s_hd_on ? "on" : "off (original graphics)");
+@@ -3709,8 +3759,21 @@ session_begin:;
+                 overlay_request = 1;
+             else if ((pad & menu) == menu && (prev_overlay_pad & menu) != menu)
+                 overlay_request = 2;
++            if (g_host_menu) {
++                uint32_t open = GP_OVERLAY_BACK | GP_OVERLAY_X;
++                if (overlay_request == 2) overlay_request = 0;
++                if ((pad & open) == open && (prev_overlay_pad & open) != open) g_host_menu_request = HOST_MENU_OPEN;
++            }
+             prev_overlay_pad = pad;
+         }
++        if (g_host_menu && g_host_menu_request) {
++            int request = g_host_menu_request;
++            g_host_menu_request = 0;
++            run_host_menu(window, renderer, texture, &running, request);
++            if (!running) { window_close_requested = 1; break; }
++            prev_overlay_pad = gamepad_overlay_mask();
++            continue;
++        }
+         if (overlay_request) {
+ #if GENESIS_HAS_RECOMP_NET
+             if (!genesis_netplay_active())
+@@ -3737,7 +3800,7 @@ session_begin:;
+         {
+             int save_slot = gamepad_consume_quicksave();
+             int load_slot = gamepad_consume_quickload();
+-            if ((save_slot || load_slot) && !input_gameplay_blocked()) {
++            if ((save_slot || load_slot) && !input_gameplay_blocked() && !g_host_menu) {
+                 int slot = save_slot ? save_slot : load_slot;
+                 char slot_name[48];
+                 snprintf(slot_name, sizeof(slot_name), "native_save_%d.bin", slot);
+@@ -3757,7 +3820,7 @@ session_begin:;
+         /* Tab OR controller Back = hold for turbo */
+         { const Uint8 *ks = SDL_GetKeyboardState(NULL);
+           int held = !input_gameplay_blocked() &&
+-                     (ks[SDL_SCANCODE_TAB] || gamepad_turbo_held());
++                     ((!g_host_menu && ks[SDL_SCANCODE_TAB]) || gamepad_turbo_held());
+           turbo = held ? 1 : (start_turbo ? 1 : 0);
+           if (runtime_measure_frames) turbo = 0;
+ #if GENESIS_HAS_RECOMP_NET

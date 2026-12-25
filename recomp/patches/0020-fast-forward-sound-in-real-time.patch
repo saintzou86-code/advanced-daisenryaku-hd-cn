@@ -1,0 +1,175 @@
+From 7dfad87e4e92decfaf96ffdac1473521f86126b8 Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:09:08 -0800
+Subject: [PATCH] Fast-forward keeps sound in real time, unlimited speed on
+ request
+
+---
+ runner/game_spec.h             |  1 +
+ runner/main.c                  | 32 ++++++++++++++++++++++----------
+ runner/sim_step.c              |  5 ++++-
+ runner/video/genesis_machine.c |  5 +++--
+ runner/video/genesis_machine.h |  2 ++
+ 5 files changed, 32 insertions(+), 13 deletions(-)
+
+diff --git a/runner/game_spec.h b/runner/game_spec.h
+index 6f99629..7aa60c0 100644
+--- a/runner/game_spec.h
++++ b/runner/game_spec.h
+@@ -313,3 +313,4 @@ extern const GameSpec g_game_spec;
+  * GENESIS_FF_MAX, with the same exclusions (turbo, netplay, measurement).
+  */
+ extern volatile double g_game_ff_request;
++#define GAME_FF_UNLIMITED 1e6     /* as fast as the host can, whatever GENESIS_FF_MAX's default */
+diff --git a/runner/main.c b/runner/main.c
+index 85c8fea..1d66b1d 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -3578,7 +3578,8 @@ session_begin:;
+     int turbo   = start_turbo;   /* F5 toggles turbo (uncapped frame rate, no audio) */
+     /* Analog fast-forward (right trigger): guest frames per presented frame. */
+     double ff_speed = 1.0, ff_acc = 0.0;
+-    int    ff_active = 0;
++    int    ff_active = 0, ff_unlimited = 0, ff_show = 1;
++    Uint64 ff_shown_at = 0, sound_at = 0;
+     double ff_max = 128.0;
+     { const char *e = getenv("GENESIS_FF_MAX");
+       if (e && atof(e) >= 1.0) ff_max = atof(e); }
+@@ -3852,14 +3853,24 @@ session_begin:;
+             if (genesis_netplay_active()) ff_speed = 1.0;
+ #endif
+             ff_active = ff_speed > 1.05;
++            ff_unlimited = ff_active && g_game_ff_request >= GAME_FF_UNLIMITED && !getenv("GENESIS_FF_MAX");
+             /* The speed fell (e.g. 128x -> 2x): the frames counted towards the old
+              * speed are no backlog for the new one, or every frame would be presented
+              * – normal speed – until ff_acc had run down. */
+             if (ff_active && ff_acc >= ff_speed) ff_acc = ff_speed - 1.0; }
++          Uint64 now = SDL_GetPerformanceCounter(), tick = (Uint64)((double)perf_frequency / target_fps);
++          /* Unlimited: ten pictures a second, each costs several game frames. */
++          ff_show = !ff_active || (ff_unlimited ? now - ff_shown_at >= 6 * tick : ff_acc + 1.0 >= ff_speed);
++          if (ff_show) ff_shown_at = now;
+           /* HD frame only for frames that will be presented. */
+-          g_hd_frame_request = s_hd_on && !benchmark_frames &&
+-                               (!ff_active || ff_acc + 1.0 >= ff_speed);
+-          audio_set_playback_enabled(!turbo && !ff_active); }
++          g_hd_frame_request = s_hd_on && !benchmark_frames && ff_show;
++          g_sound_hold = 0;
++          if (ff_active && !turbo) {
++              if (!sound_at || now > sound_at + 4 * tick) sound_at = now;
++              g_sound_hold = now < sound_at;
++              if (!g_sound_hold) sound_at += tick;
++          } else sound_at = 0;
++          audio_set_playback_enabled(!turbo); }
+ 
+ #if GENESIS_HAS_RECOMP_NET
+         if (genesis_netplay_active()) {
+@@ -3940,7 +3951,7 @@ session_begin:;
+           GenesisSimAudio sim_audio = {
+               (int16_t *)s_fm_accum,  FM_ACCUM_FRAMES,  &s_fm_count,
+               (int16_t *)s_psg_accum, PSG_ACCUM_FRAMES, &s_psg_count };
+-          GenesisSimHooks sim_hooks = { live_pre_raster, genesis_indexed_sink_adapter, &s_direct_pixels,
++          GenesisSimHooks sim_hooks = { live_pre_raster, ff_show ? genesis_indexed_sink_adapter : NULL, &s_direct_pixels,
+                                         live_post_drain, NULL, &s_custom_producer };
+           int probing = rb_probe_armed()
+ #if GENESIS_HAS_RECOMP_NET
+@@ -4117,8 +4128,8 @@ session_begin:;
+          * is being recorded so --wav works with --turbo for headless
+          * paired captures. */
+         { extern int audio_wav_active(void);
+-          if (!(turbo || ff_active) || audio_wav_active())
+-            audio_flush(frame_num, !(turbo || ff_active),
++          if (!g_sound_hold && (!turbo || audio_wav_active()))
++            audio_flush(frame_num, !turbo,
+                         (const int16_t *)s_fm_accum, s_fm_count,
+                         (const int16_t *)s_psg_accum, s_psg_count); }
+ 
+@@ -4236,7 +4247,8 @@ session_begin:;
+         int ff_present = 1;
+         if (ff_active) {
+             ff_acc += 1.0;
+-            if (ff_acc >= ff_speed) ff_acc -= ff_speed;
++            if (ff_unlimited) { ff_acc = 0.0; ff_present = ff_show; }
++            else if (ff_acc >= ff_speed) ff_acc -= ff_speed;
+             else ff_present = 0;
+         } else {
+             ff_acc = 0.0;
+@@ -4432,7 +4444,7 @@ session_begin:;
+             if(SDL_RenderSetVSync(renderer,want_vsync)==0)presentation_vsync=want_vsync;
+         }
+         Uint64 guest_deadline=SDL_GetPerformanceCounter();
+-        if(turbo || runtime_uncapped)frame_pacer_reset(&frame_pacer);
++        if(turbo || runtime_uncapped || ff_unlimited)frame_pacer_reset(&frame_pacer);
+         else guest_deadline=frame_pacer_deadline(&frame_pacer,guest_deadline);
+         if(high_refresh) {
+             size_t need=(size_t)s_frame_stride*MAX_SCREEN_HEIGHT;
+@@ -4478,7 +4490,7 @@ session_begin:;
+         } else {
+             presentation_clock_reset(&presentation_clock);
+             Uint64 now=SDL_GetPerformanceCounter();
+-            if(!turbo && !runtime_uncapped && now<guest_deadline)
++            if(!turbo && !runtime_uncapped && !ff_unlimited && now<guest_deadline)
+                 genesis_host_wait_until(guest_deadline,perf_frequency);
+             SDL_RenderPresent(renderer);++presentation_count;
+         }
+diff --git a/runner/sim_step.c b/runner/sim_step.c
+index 5b530a1..e5d5226 100644
+--- a/runner/sim_step.c
++++ b/runner/sim_step.c
+@@ -66,7 +66,10 @@ int genesis_sim_step(const GenesisSimInput *in, const GenesisSimAudio *audio,
+     glue_sched_frame_begin();        /* scheduler rule: busy-wait streaks restart */
+     machine_run_frame_ex(hooks->sink, hooks->sink_user, hooks->producer);
+ 
+-    {
++    if (g_sound_hold) {
++        if (audio && audio->fm_count)  *audio->fm_count  = 0;
++        if (audio && audio->psg_count) *audio->psg_count = 0;
++    } else {
+         GenesisSimAudio scratch = { s_scratch_fm, SIM_SCRATCH_FM_FRAMES, NULL,
+                                     s_scratch_psg, SIM_SCRATCH_PSG_FRAMES, NULL };
+         const GenesisSimAudio *a = (audio && audio->fm && audio->psg) ? audio : &scratch;
+diff --git a/runner/video/genesis_machine.c b/runner/video/genesis_machine.c
+index 9b34353..b6cddd8 100644
+--- a/runner/video/genesis_machine.c
++++ b/runner/video/genesis_machine.c
+@@ -520,6 +520,7 @@ void genesis_indexed_sink_adapter(void *ctx,int line,const uint32_t *argb,int wi
+ 
+ uint32_t g_hd_frame[GENESIS_HD_STRIDE * GENESIS_HD_ROWS];
+ int g_hd_frame_w, g_hd_frame_h, g_hd_frame_request;
++int g_sound_hold;
+ 
+ static GenesisHdMarginArgbHook s_hd_margin_argb;
+ static void *s_hd_margin_argb_user;
+@@ -658,7 +659,7 @@ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+         glue_own_hint_service_latched(&m->vdp);
+ 
+         /* Step the Z80 (SMPS driver) for its share of the line. */
+-        step_z80(m, Z80_PER_LINE);
++        if (!g_sound_hold) step_z80(m, Z80_PER_LINE);
+ 
+         /* Deliver interrupts to the 68K (and the Z80 at vblank). */
+         if (irq & GVDP_IRQ_VBLANK) {
+@@ -752,7 +753,7 @@ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+ 
+         m->master_cycle += MASTER_PER_LINE;
+     }
+-    g_snd_frame++;   /* [SND-TRACE] */
++    if (!g_sound_hold) g_snd_frame++;   /* [SND-TRACE] and the YM timers' clock */
+ }
+ 
+ void machine_run_frame(GenesisScanlineSink sink, void *user)
+diff --git a/runner/video/genesis_machine.h b/runner/video/genesis_machine.h
+index f19682d..2e47209 100644
+--- a/runner/video/genesis_machine.h
++++ b/runner/video/genesis_machine.h
+@@ -95,6 +95,8 @@ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+ #define GENESIS_HD_ROWS   960
+ extern uint32_t g_hd_frame[GENESIS_HD_STRIDE * GENESIS_HD_ROWS];
+ extern int g_hd_frame_w, g_hd_frame_h, g_hd_frame_request;
++/* Fast-forward: the sound side (Z80, YM timers, mixer) stands still in this frame, so that it keeps real time. */
++extern int g_sound_hold;
+ 
+ /* Side margins of the HD frame in colour: on every HD row whose margins the
+  * VDP margin hook (gvdp_hd_set_margin_hook) did not draw, the hook may write
+-- 
+2.56.1.windows.2
+

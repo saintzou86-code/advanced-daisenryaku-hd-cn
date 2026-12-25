@@ -1,11 +1,11 @@
-/* Launcher of the Mac app (Contents/MacOS/"Advanced Daisenryaku"); built by tools/release.sh.
+/* Launcher of the Mac app (Contents/MacOS/"Advanced Daisenryaku HD CN"); built by tools/release.sh.
  *
  * The app ships without a ROM. On the first start the player picks their own dump of the Japanese
  * cartridge; the launcher applies Contents/Resources/translation.bps (BPS patch, tools/bps.py)
  * and keeps the result in the data folder. Then it starts the game (Contents/MacOS/ADRecomp)
  * with that folder as the place for save games and settings.
  *
- *   data folder  ~/Library/Application Support/Advanced Daisenryaku   (AD_USER_DIR overrides)
+ *   data folder  ~/Library/Application Support/Advanced Daisenryaku HD CN   (AD_USER_DIR overrides)
  *   AD_ROM       path of the JP ROM, instead of the file dialog (tests)
  *   arguments    are passed on to the game (e.g. --max-frames 600)
  *
@@ -24,7 +24,7 @@
 
 #include "../common/rompatch.h"
 
-#define APP_NAME   "Advanced Daisenryaku"
+#define APP_NAME   "Advanced Daisenryaku HD CN"
 #define ROM_NAME   "ad-tr.md"          /* the save game is named after it: ad-tr.srm */
 #define ROM_WANTED "Advanced Daisenryaku - Deutsch Dengeki Sakusen (Japan, Rev A)"
 
@@ -184,6 +184,7 @@ int main(int argc, char **argv)
     /* 16:9 as tools/run.sh: side margins of 39 screen px with the HD frame (docs/notes/map.md).
      * Without the HD pack the picture stays 4:3. GENESIS_HD_MARGIN set by the user wins. */
     if (getenv("GENESIS_HD_PACK") && !getenv("GENESIS_HD_MARGIN")) setenv("GENESIS_HD_MARGIN", "39", 1);
+    if (!getenv("AD_LANG_DEFAULT")) setenv("AD_LANG_DEFAULT", "zh", 1);
     unsetenv("AD_MSG"); unsetenv("AD_OK"); unsetenv("AD_CANCEL");
     if (chdir(data) != 0) return 1;
 

@@ -5,7 +5,7 @@ docs/notes/hd-graphics.md
     tools/hdart.py watch [--port 4390] [--interval 0.5]   collect tiles while the game runs
     tools/hdart.py add SNAPSHOT.json ...                  collect from saved vdp_state dumps
     tools/hdart.py export                                 new tiles → assets/hd/sheets/*.png
-    tools/hdart.py import                                 redrawn tiles → build/hd/art.bin
+    tools/hdart.py import                                 redrawn tiles → build/hd/tiles.bin
     tools/hdart.py status                                 counts: collected, exported, redrawn
 
 Collect needs the runner's debug server (debug.ini, as for textscan.py: tools/textscan.py debug on).
@@ -24,7 +24,7 @@ Everything lives in assets/hd/ (not in the repository: the tiles are extracted f
   sheets/index.json   which pattern sits in which cell of which sheet
 
 Import compares every cell with the plain 4x enlargement of its original: unchanged cells are
-skipped, changed cells become 4x tiles in the pack (tools/hdpack.py build reads build/hd/art.bin).
+skipped, changed cells become 4x tiles in the pack (tools/hdpack.py build reads build/hd/tiles.bin).
 Text tiles are left out of the export: tools/hdpack.py draws them from typefaces.
 """
 import argparse
@@ -43,7 +43,7 @@ ASSETS = os.path.join(ROOT, "assets", "hd")
 CATALOG = os.path.join(ASSETS, "catalog.json")
 SHEETS = os.path.join(ASSETS, "sheets")
 INDEX = os.path.join(SHEETS, "index.json")
-ART_BIN = os.path.join(ROOT, "build", "hd", "art.bin")
+ART_BIN = os.path.join(ROOT, "build", "hd", "tiles.bin")
 PACK = os.path.join(ROOT, "build", "hd", "pack.bin")
 SCALE = 4
 SIDE = 8 * SCALE

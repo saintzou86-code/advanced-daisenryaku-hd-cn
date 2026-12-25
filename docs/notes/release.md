@@ -1,9 +1,10 @@
 # Release: the Mac app
 
-The Windows counterpart (a folder with `Advanced Daisenryaku.exe`, `tools/release_windows.sh`)
-follows the same rules and is described in `windows.md`.
+The Windows counterpart (a zip with `Advanced Daisenryaku HD CN.exe`, `tools/package.ps1`) follows the same rules and is
+described in `windows.md`; it is the only one this fork publishes. **The Mac scripts are upstream's with this fork's names, licences,
+art file and Chinese as the first language; they have not been run since. "Checks done" below is upstream's.**
 
-One command, `tools/release.sh`, builds `build/release/Advanced Daisenryaku.app` and a zip of it.
+One command, `tools/release.sh`, builds `build/release/Advanced Daisenryaku HD CN.app` and a zip of it.
 
 ## Rule: the release is a second output, not a second code base
 
@@ -20,7 +21,7 @@ One command, `tools/release.sh`, builds `build/release/Advanced Daisenryaku.app`
 | Folder | `build/recomp-tr/` | `build/release-tr/` (game), `build/release/` (app, zip) |
 | `GEN_ENABLE_TRACE`, `SONIC_REVERSE_DEBUG` | ON | OFF (no debug server, no WRAM store ring) |
 | ROM | `build/rom/ad-tr.md` | made on the player's Mac from their JP ROM |
-| Save game, settings | next to the binary | `~/Library/Application Support/Advanced Daisenryaku/` |
+| Save game, settings | next to the binary | `~/Library/Application Support/Advanced Daisenryaku HD CN/` |
 | Start | `tools/run.sh --rom tr` | double-click; launcher `release/macos/launcher.c` |
 
 Without the debug server `tools/drive.py` and `tools/textscan.py` cannot attach to the release
@@ -33,20 +34,20 @@ without `pack.bin` the picture stays 4:3.
 ## The app
 
 ```
-Advanced Daisenryaku.app/Contents/
-  MacOS/Advanced Daisenryaku   launcher (release/macos/launcher.c)
+Advanced Daisenryaku HD CN.app/Contents/
+  MacOS/Advanced Daisenryaku HD CN   launcher (release/macos/launcher.c)
   MacOS/ADRecomp               the game (release build)
   Frameworks/libSDL2-2.0.0.dylib   SDL2 built for macOS 11 (tools/sdl2_macos.sh)
   Resources/translation.bps    patch JP ROM → translated ROM
-  Resources/pack.bin           HD text/tile pack (left out with --no-hd)
+  Resources/pack.bin, art.bin  HD text and art (left out with --no-hd)
   Resources/settings.ini       controller layout, copied to the data folder once
-  Resources/LICENSE, PERMISSIONS.txt, THIRD-PARTY-LICENSES.md, SDL-LICENSE.txt,
-            FONT-LICENSE.txt (Nunito Sans OFL), README.txt
+  Resources/LICENSE, NOTICE.txt, segagenesisrecomp-LICENSE.txt, PERMISSIONS.txt, THIRD-PARTY-LICENSES.md, SDL-LICENSE.txt,
+            FONT-LICENSE.txt, FONT-LICENSE-NOTO.txt (OFL), README.txt
 ```
 
 ### Launcher
 
-1. Data folder `~/Library/Application Support/Advanced Daisenryaku` (override: `AD_USER_DIR`).
+1. Data folder `~/Library/Application Support/Advanced Daisenryaku HD CN` (override: `AD_USER_DIR`).
 2. Is `ad-tr.md` there and exactly the target of the patch (size, CRC32)? Otherwise: ask for the
    JP ROM (file dialog; `AD_ROM=path` instead, for tests), check size and CRC32 against the patch
    (`$100000` bytes, `E0D5E18A`), apply the patch, write `ad-tr.md`. A wrong file gets a message
@@ -65,9 +66,8 @@ copy `build/recomp-tr/ad-tr.srm` there.
 ### No ROM in the app: BPS patch
 
 `tools/bps.py` (create/apply/info) writes the standard BPS format, so the patch also works with
-any BPS tool. Size about 1.08 MB: of the 3 MiB target 1,043,618 bytes are read
-from the same place in the JP ROM, 17,414 copied from elsewhere in it, 1,047,336 are filler runs and
-1,037,360 bytes are in the patch (our routines, strings, glyph cells, repacked intro tiles).
+any BPS tool. Size about 1.2 MB (`tools/bps.py info`): our
+routines, strings, glyph cells and repacked intro tiles; the rest of the 3 MiB target is read from the JP ROM or filler.
 The applier exists twice: Python (`tools/bps.py`) and C (`release/common/rompatch.h`, shared by
 the Mac and the Windows launcher); the smoke test compares
 the launcher's result with `build/rom/ad-tr.md` byte by byte.
@@ -104,11 +104,11 @@ rewritten to `@executable_path/../Frameworks/…`.
 2. **Signature:** ad hoc (`CODESIGN_IDENTITY` unset). Gatekeeper rejects it on other Macs
    (`spctl`: rejected) until the player right-clicks → Open; a Developer ID and notarization
    need a paid Apple developer account.
-3. **Licences:** this repo and the engine are PolyForm Noncommercial 1.0.0 (`LICENSE`,
-   `NOTICE.md`); both release scripts ship `LICENSE`, upstream's `PERMISSIONS.md` as
-   `PERMISSIONS.txt` and the Nunito Sans OFL as `FONT-LICENSE.txt` (the audit rejects `*.md`).
-   Upstream's `RELEASING.md` checklist is met: native target only, no recompiler tool, no
-   ROM/saves/logs, trace options off, README with bring-your-own-ROM.
+3. **Licences:** upstream's `LICENSE` with its `Required Notice` line goes into every package unchanged, `NOTICE.md` names the
+   changes of this fork and every component. The framework's `LICENSE.md`, `PERMISSIONS.md` and `THIRD-PARTY-LICENSES.md` go beside
+   it, and since the last one is a table only, the full texts of the components in the binaries too (Windows: folder `licenses`;
+   two that are no files in the framework are in `release/common/licenses`). Its `RELEASING.md` checklist is met: native target
+   only, no recompiler tool, no ROM/saves/logs, trace options off, guide with bring-your-own-ROM and the address of the source.
 4. **Icon:** 大, the first letter of the 大戦略 title logo, in the logo's colours (stone grey
    `AEAEAE`/`929292`/`777777`, brown 3-D edge `927757`→`573100`, read off the title screen at
    frame 2200), drawn by `tools/make_icon.ps1` (Windows, Yu Gothic Bold):
@@ -119,7 +119,7 @@ rewritten to `@executable_path/../Frameworks/…`.
      `release/macos/AppIcon.iconset` (16–1024 px). `tools/release.sh` makes `AppIcon.icns`
      from it with `iconutil` (a ready `release/macos/AppIcon.icns` is used when there is no
      iconset).
-5. **Bundle identifier:** `io.github.hexporter.advanced-daisenryaku` (`BUNDLE_ID=…` overrides);
+5. **Bundle identifier:** `io.github.saintzou86-code.advanced-daisenryaku-hd-cn` (`BUNDLE_ID=…` overrides);
    keep it stable, macOS keys permissions and preferences on it.
-6. Version comes from `project(… VERSION …)` in `recomp/CMakeLists.txt` (0.1.2), the build
+6. Version comes from `project(… VERSION …)` in `recomp/CMakeLists.txt` (0.1.0, counted apart from upstream's), the build
    field is `git describe` (`-dirty` with uncommitted changes).

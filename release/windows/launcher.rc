@@ -1,3 +1,26 @@
-// Resources of the launcher "Advanced Daisenryaku.exe": its icon (tools/make_icon.ps1), so
-// Explorer tells it apart from ADRecomp.exe. The first icon resource is the one Explorer shows.
+// Resources of the launcher "Advanced Daisenryaku HD CN.exe": its icon (tools/make_icon.ps1), so
+// Explorer tells it apart from ADRecomp.exe, and its version (AD_VERSION from recomp/CMakeLists.txt).
+// The first icon resource is the one Explorer shows.
+#pragma code_page(65001)
 1 ICON "icon.ico"
+
+1 VERSIONINFO
+FILEVERSION AD_VERSION_COMMAS
+PRODUCTVERSION AD_VERSION_COMMAS
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "ProductName", L"Advanced Daisenryaku HD CN"
+            VALUE "FileDescription", L"大战略：德意志闪电战 高清中文版"
+            VALUE "ProductVersion", AD_VERSION
+            VALUE "FileVersion", AD_VERSION
+            VALUE "LegalCopyright", L"See LICENSE and NOTICE.txt"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

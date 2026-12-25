@@ -154,6 +154,11 @@ kind = "game_hook"
 addr = 0x00C6FA
 kind = "game_hook"
 
+# $00C6D4: d6 = held buttons, A/B/C open that menu; a button still held from before does not count.
+[[widescreen_site]]
+addr = 0x00C6D4
+kind = "game_hook"
+
 # "Language" row of the System settings screen: the screen sits three tile rows higher
 # (ad_spec.c, docs/notes/menu.md). $0124A4 / $0124C4: a1 = place of the boxes / of the title.
 [[widescreen_site]]
@@ -269,3 +274,231 @@ kind = "game_hook"
 addr = 0x006000
 kind = "game_hook"
 
+
+# Mouse control (ad_mouse.c, docs/notes/controls.md "Mouse"). $005222: V-int right after the
+# joypad read $0050F0 (poll the mouse, press buttons). $008828 / $00883E: map loop, the held
+# d-pad value before it is used / the moved cursor before it is stored. $007E56 / $007E74: the
+# same two points of the list engine.
+[[widescreen_site]]
+addr = 0x005222
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x008828
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00883E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x007E56
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x007E74
+kind = "game_hook"
+
+# Overview map: the held d-pad value before it is used (ad_spec.c, normal speed while a cursor moves).
+[[widescreen_site]]
+addr = 0x00FF32
+kind = "game_hook"
+
+# Rules of the port (ad_extra.c, docs/notes/controls.md). $00E700: may the place supply this aircraft?
+# $00A8A0: A on the map while a destination is chosen.
+[[widescreen_site]]
+addr = 0x00E700
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00A8A0
+kind = "game_hook"
+
+# Hangar (ad_extra.c). $006088 / $0060EA: new game. $00A7E8: rows of the unit's command menu are
+# listed, $00A7FC: one was chosen. $00B616: an army is beaten. $01051E: stored unit chosen,
+# $0105FC: stored units of the hex are listed.
+[[widescreen_site]]
+addr = 0x006088
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x0060EA
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00A7E8
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00A7FC
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00B616
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x01051E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x0105FC
+kind = "game_hook"
+
+# Hangar: menu of an empty production hex. $00F73A: may the deploy row appear, $00F75A: the menu's
+# table, $010502: the row was chosen.
+[[widescreen_site]]
+addr = 0x00F73A
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00F75A
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x010502
+kind = "game_hook"
+
+# Rewards of the campaign (ad_extra.c): the player has won the map.
+[[widescreen_site]]
+addr = 0x00B712
+kind = "game_hook"
+
+# Supply at the start of the turn (ad_extra.c). $0093FC: the turn screen, $008674: the player gets the map.
+[[widescreen_site]]
+addr = 0x0093FC
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x008674
+kind = "game_hook"
+
+# Unit limit (ad_extra.c). $0125EE: free unit records are counted for the player's menus, $006988: map change,
+# all units are in store.
+[[widescreen_site]]
+addr = 0x0125EE
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x006988
+kind = "game_hook"
+
+# Production (ad_extra.c): the types on sale are listed at $FFEC00.
+[[widescreen_site]]
+addr = 0x00FA14
+kind = "game_hook"
+
+# Anti-tank guns of infantry (ad_extra.c). $00C6B0: the unit has acted. $00C7B4 / $00D212 / $00E3C2: unit data,
+# weapon menu, supply. $00D42A: weapon chosen. $00DD84 / $00DE40: weapon of the counter attack. $014E5C / $00D996:
+# battle picture, before and after. $00E12E / $00E240: weapon change, page and choice. $00ED82: merged.
+[[widescreen_site]]
+addr = 0x00C6B0
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00C7B4
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00D212
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00D42A
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00D996
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00DD84
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00DE40
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00E12E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00E240
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00E3C2
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00ED82
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x014E5C
+kind = "game_hook"
+
+# Tank destroyers fire after moving (ad_extra.c). $00A8F2: menu after moving.
+# $00D758: the attacker's battle values. $0193F0: movement cost of every hex, for units with a vehicle or gun.
+[[widescreen_site]]
+addr = 0x00A8F2
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00D758
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x0193F0
+kind = "game_hook"
+
+# Aircraft do not stop units on the ground (ad_extra.c). $019752: has this enemy a zone of control?
+# $00AD6E: does this hidden enemy attack the unit that ran into a zone?
+[[widescreen_site]]
+addr = 0x019752
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00AD6E
+kind = "game_hook"
+
+# Evolved or refitted, the experience is cleared (ad_extra.c).
+[[widescreen_site]]
+addr = 0x00F06E
+kind = "game_hook"
+
+# Vehicles of units (ad_extra.c). $00A90E / $00A922: command menu after moving, listed / chosen. $00FC78: bought
+# in the shop. $00E4DC: price of a replaced loss. $00E50E: supplied. $00E904: partners for a merger.
+# $019564: room aboard? $006930: map change.
+[[widescreen_site]]
+addr = 0x00E4DC
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00A90E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00A922
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00FC78
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00E50E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00E904
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x019564
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x006930
+kind = "game_hook"

@@ -15,7 +15,9 @@ case "$(uname -s)" in
     *)                    AD_WINDOWS=0; EXE="" ;;
 esac
 if [ -z "${PYTHON:-}" ]; then
-    if python3 -c '' 2>/dev/null; then PYTHON=python3; else PYTHON=python; fi
+    venv="${LOCALAPPDATA:-}/ad-hd-venv/Scripts/python.exe"          # with Pillow and NumPy (docs/notes/windows.md)
+    if [ -f "$venv" ]; then PYTHON=$venv
+    elif python3 -c '' 2>/dev/null; then PYTHON=python3; else PYTHON=python; fi
 fi
 
 rom_select() {

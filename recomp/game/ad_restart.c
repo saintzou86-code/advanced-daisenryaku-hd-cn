@@ -17,8 +17,10 @@
  * from there. A save without a matching companion (made before, or brought in from elsewhere)
  * has no map start; the row then stays "Give up" until the next map begins.
  */
+#include "ad_extra.h"
 #include "genesis_runtime.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +36,8 @@ extern uint8_t g_rom[0x400000];
 #define SLOT_STEP         0x5500u
 #define SLOT_SUMS         0x5480u      /* six big-endian sums on the odd bytes */
 #define MAPSTART_FILE     "ad-mapstart.bin"
-#define MAPSTART_MAGIC    "ADMAPST1"
+#define MAPSTART_MAGIC    "ADMAPST2"
+#define MAPSTART_OLD      "ADMAPST1"     /* records end before `more` */
 
 static const struct { uint16_t addr, size; } s_blocks[6] = {
     { 0xCC00, 0x100 }, { 0xA000, 0x1000 }, { 0xB000, 0x1800 },
@@ -46,6 +49,7 @@ typedef struct {
     uint8_t valid, map, pad[2];
     uint8_t key[24];                   /* slot companions: the slot's checksums */
     uint8_t data[BLOCK_BYTES];
+    uint8_t more[AD_HANGAR_BLOCK];     /* the hangar's other units */
 } MapStart;
 
 static MapStart s_cur, s_slot[3];
@@ -67,9 +71,10 @@ static void file_read(void)
     FILE *f = fopen(path, "rb");
     if (!f) return;
     char magic[8];
-    if (fread(magic, 1, 8, f) != 8 || memcmp(magic, MAPSTART_MAGIC, 8) ||
-        fread(s_slot, sizeof s_slot[0], 3, f) != 3)
-        memset(s_slot, 0, sizeof s_slot);
+    size_t size = fread(magic, 1, 8, f) != 8 ? 0 : !memcmp(magic, MAPSTART_MAGIC, 8) ? sizeof s_slot[0] :
+                  !memcmp(magic, MAPSTART_OLD, 8) ? offsetof(MapStart, more) : 0;
+    for (int i = 0; i < 3; i++)
+        if (!size || fread(&s_slot[i], size, 1, f) != 1) { memset(s_slot, 0, sizeof s_slot); break; }
     fclose(f);
 }
 
@@ -116,12 +121,31 @@ static void slot_key(int slot, uint8_t key[24])
         key[i] = m68k_read8(SLOT_BASE + (uint32_t)slot * SLOT_STEP + SLOT_SUMS + 2u * i);
 }
 
+/* The game keeps its slot on the odd bytes of the battery RAM. The even ones of the slot hold its checksums, as a key,
+ * and the hangar's other units (docs/notes/saving.md). */
+static uint32_t slot_even(int slot, uint32_t i) { return SLOT_BASE - 1u + (uint32_t)slot * SLOT_STEP + 2u * i; }
+static void hangar_save(int slot)
+{
+    uint8_t b[24 + AD_HANGAR_BLOCK];
+    slot_key(slot, b);
+    ad_hangar_out(b + 24);
+    for (uint32_t i = 0; i < sizeof b; i++) m68k_write8(slot_even(slot, i), b[i]);
+}
+static void hangar_load(int slot)
+{
+    uint8_t b[24 + AD_HANGAR_BLOCK], key[24];
+    slot_key(slot, key);
+    for (uint32_t i = 0; i < sizeof b; i++) b[i] = m68k_read8(slot_even(slot, i));
+    ad_hangar_in(memcmp(b, key, 24) ? NULL : b + 24);
+}
+
 static void snapshot(void)
 {
     uint8_t *p = s_cur.data;
     memset(&s_cur, 0, sizeof s_cur);
     if (!campaign()) return;
     for (int i = 0; i < 6; p += s_blocks[i].size, i++) memcpy(p, &g_ram[s_blocks[i].addr], s_blocks[i].size);
+    ad_hangar_out(s_cur.more);
     s_cur.valid = 1;
     s_cur.map = g_ram[0xCC37];
     fprintf(stderr, "[ADS] Restart: start of map %u kept\n", s_cur.map);
@@ -131,6 +155,7 @@ static void restore(void)
 {
     const uint8_t *p = s_cur.data;
     for (int i = 0; i < 6; p += s_blocks[i].size, i++) memcpy(&g_ram[s_blocks[i].addr], p, s_blocks[i].size);
+    ad_hangar_in(s_cur.more);
     g_ram[0xCDAA] = g_ram[0xCDAB] = 0;     /* weather shown, derived by $008EBA: the loader clears it */
     fprintf(stderr, "[ADS] Restart: map %u from its start\n", s_cur.map);
 }
@@ -167,6 +192,7 @@ int ad_restart_hook(uint32_t pc)
         s_save_slot = slot_of(g_cpu.A[0]);
         return 0;
     case 0x011BB0u:                    /* Save done: the slot's companion */
+        if (s_save_slot >= 0) hangar_save(s_save_slot);
         if (s_save_slot >= 0 && label()) {
             file_read();
             s_slot[s_save_slot] = s_cur;
@@ -182,6 +208,7 @@ int ad_restart_hook(uint32_t pc)
     case 0x011A92u: {                  /* loaded, sums right */
         uint8_t key[24];
         memset(&s_cur, 0, sizeof s_cur);
+        if (s_load_slot < 0) ad_hangar_in(NULL); else hangar_load(s_load_slot);
         if (s_load_slot < 0 || !label()) return 0;
         file_read();
         slot_key(s_load_slot, key);

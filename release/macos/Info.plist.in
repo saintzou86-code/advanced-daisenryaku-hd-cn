@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>                  <string>Advanced Daisenryaku</string>
-    <key>CFBundleDisplayName</key>           <string>Advanced Daisenryaku</string>
-    <key>CFBundleExecutable</key>            <string>Advanced Daisenryaku</string>
+    <key>CFBundleName</key>                  <string>Advanced Daisenryaku HD CN</string>
+    <key>CFBundleDisplayName</key>           <string>Advanced Daisenryaku HD CN</string>
+    <key>CFBundleExecutable</key>            <string>Advanced Daisenryaku HD CN</string>
     <key>CFBundleIdentifier</key>            <string>@BUNDLE_ID@</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>

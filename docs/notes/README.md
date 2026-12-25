@@ -17,6 +17,7 @@ GitHub issues; `../status.md` says what exists.
 | `frame.md` | camouflage frame in the 16:9 margins, armies and countries, battle sides in RAM |
 | `graphics.md` | fog of war (shadow/highlight), rain in battles (VDP read-mode writes), Nemesis tiles, intro screens |
 | `hd-graphics.md` | HD presentation, tile pack, typeface text, art pipeline |
+| `hd-art.md` | full-colour map and battle art, Chinese names and labels, shadows |
 | `sound.md` | Z80 driver, timers |
 | `saving.md` | SRAM, save file, slot format, system menu |
 | `phases.md` | whose turn / battle in RAM, automatic fast-forward |

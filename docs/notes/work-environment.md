@@ -35,7 +35,7 @@ For developers and AI agents driving the game without a person at the window.
 - `AD_LANG=en|de|fr|es|jp` starts in that language without touching the stored choice. A route that
   presses A on the "Language" row writes `build/recomp-tr/ad-port.ini`: check it after the run,
   the next normal start uses that language.
-- Savestates do not restore this game (garbled screen): always play from boot.
+- Save states work on the map only (`saving.md`); test routes play from boot.
 - Ctrl+C ends `run.sh` without evidence; quit through the driver (`Q`) or the window.
 - In zsh a route kept in a variable needs `${=ROUTE}` to split into steps.
 

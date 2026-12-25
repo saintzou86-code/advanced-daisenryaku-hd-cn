@@ -1,0 +1,319 @@
+diff --git a/runner/main.c b/runner/main.c
+index d1721d9..9d68329 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -4337,7 +4337,25 @@ session_begin:;
+             SDL_DisplayMode dm;int display=SDL_GetWindowDisplayIndex(window);
+             display_rate=display>=0 && SDL_GetCurrentDisplayMode(display,&dm)==0 && dm.refresh_rate>0?dm.refresh_rate:target_fps;
+         }
+-        int want_vsync=high_refresh?0:original_vsync;
++        /* One clock only. A display close to the guest's rate paces the game by its vblank alone:
++         * waiting for our own 59.94 Hz deadline as well makes the two beat (doubled frames). A
++         * slower display would hold the guest back, so it gets no vsync and our deadline paces.
++         * The window may move to another display. */
++        static int display_hz, display_age;
++        if(original_vsync && display_age--<=0) {
++            SDL_DisplayMode dm;int at=SDL_GetWindowDisplayIndex(window);
++            int hz=at>=0 && SDL_GetCurrentDisplayMode(at,&dm)==0?dm.refresh_rate:0;
++            if(hz!=display_hz)fprintf(stderr,"[VIDEO] display %d: %d Hz, paced by %s\n",at,hz,
++                hz>=target_fps*0.98 && hz<=target_fps*1.02?"its vblank":"the game's clock");
++            display_hz=hz;display_age=60;
++        }
++        int vblank_paces=!high_refresh && original_vsync && display_hz>=target_fps*0.98 && display_hz<=target_fps*1.02;
++        int want_vsync=high_refresh || (display_hz>0 && display_hz<target_fps*0.98)?0:original_vsync;
++        static int was_vblank_paced;
++        if(vblank_paces!=was_vblank_paced) {        /* 2 % above: only a limit in case vsync does not block */
++            was_vblank_paced=vblank_paces;
++            frame_pacer_init(&frame_pacer,perf_frequency,vblank_paces?target_fps*1.02:target_fps);
++        }
+         if(want_vsync!=presentation_vsync) {
+             if(SDL_RenderSetVSync(renderer,want_vsync)==0)presentation_vsync=want_vsync;
+         }
+diff --git a/runner/video/genesis_machine.c b/runner/video/genesis_machine.c
+index 7376e54..9b34353 100644
+--- a/runner/video/genesis_machine.c
++++ b/runner/video/genesis_machine.c
+@@ -533,10 +533,15 @@ static void *s_hd_row_user;
+ void (*g_hd_toggle_hook)(void);
+ void genesis_hd_set_row_hook(GenesisHdRowHook hook, void *user) { s_hd_row_hook = hook; s_hd_row_user = user; }
+ 
++#if defined(_MSC_VER)
++#define HD_TLS __declspec(thread)
++#else
++#define HD_TLS _Thread_local
++#endif
+ /* One raster row of the HD frame (scale S rows) after the 1x row is ready. */
+-static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x)
++static void hd_render_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x, int *width)
+ {
+-    static uint8_t hidx[4 * GENESIS_HD_STRIDE];
++    static HD_TLS uint8_t hidx[4 * GENESIS_HD_STRIDE];
+     int S = gvdp_hd_scale();
+     if (S < 2 || line < 0 || (line + 1) * S > GENESIS_HD_ROWS) return;
+     int moff = gvdp_hd_margin() * S;                    /* side margins, black unless drawn */
+@@ -563,6 +568,64 @@ static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x)
+         if (s_hd_row_hook && supported)
+             s_hd_row_hook(s_hd_row_user, vdp, line, r, S, w, moff, gvdp_hd_sprite_row(r), dst);
+     }
++    *width = w;
++}
++
++/* Rows of one VDP state, drawn together (g_hd_parallel). */
++void (*g_hd_parallel)(int n, void (*fn)(void *ctx, int i), void *ctx);
++enum { HD_BATCH = 6 };
++static GVDP *s_hd_wait_vdp;
++static int s_hd_wait_from, s_hd_wait_to;        /* rows kept back: [from, to) */
++static unsigned s_hd_state_no;
++static void hd_enter_state(void)
++{
++    static HD_TLS unsigned seen;
++    if (seen != s_hd_state_no) { seen = s_hd_state_no; gvdp_hd_thread_begin(); }
++}
++static void hd_batch(void *ctx, int i)
++{
++    int a = s_hd_wait_from + i * HD_BATCH, b = a + HD_BATCH, w;
++    (void)ctx;
++    hd_enter_state();
++    for (int y = a; y < b && y < s_hd_wait_to; y++) hd_render_row(s_hd_wait_vdp, y, NULL, 0, &w);
++}
++static void hd_flush(void)
++{
++    g_gvdp_before_write = NULL;
++    int n = s_hd_wait_to - s_hd_wait_from, w = 0;
++    if (n <= 0) return;
++    /* the first row alone: a frame hook that starts late (display switched on) still runs alone */
++    s_hd_state_no++;
++    hd_enter_state();
++    gvdp_hd_prepare(s_hd_wait_vdp, 1);
++    hd_render_row(s_hd_wait_vdp, s_hd_wait_from, NULL, 0, &w);
++    g_hd_frame_w = w;
++    g_hd_frame_h = s_hd_wait_to * gvdp_hd_scale();
++    s_hd_wait_from++;
++    if (n > 1) g_hd_parallel((n - 2) / HD_BATCH + 1, hd_batch, NULL);
++    gvdp_hd_prepare(s_hd_wait_vdp, 0);
++    s_hd_wait_from = s_hd_wait_to = 0;
++}
++static void hd_frame_row(GVDP *vdp, int line, const uint8_t *idx1x, int width1x, int last)
++{
++    int S = gvdp_hd_scale();
++    if (S < 2 || line < 0 || (line + 1) * S > GENESIS_HD_ROWS) return;
++    if (g_hd_parallel && line > 0 && gvdp_hd_supported(vdp)) {
++        if (s_hd_wait_to != line || s_hd_wait_to == s_hd_wait_from) {
++            hd_flush();
++            s_hd_wait_vdp = vdp;
++            s_hd_wait_from = line;
++        }
++        s_hd_wait_to = line + 1;
++        g_gvdp_before_write = hd_flush;
++        if (last) hd_flush();
++        return;
++    }
++    hd_flush();
++    s_hd_state_no++;
++    hd_enter_state();
++    int w = 0;
++    hd_render_row(vdp, line, idx1x, width1x, &w);
+     g_hd_frame_w = w;
+     g_hd_frame_h = (line + 1) * S;
+ }
+@@ -665,7 +728,7 @@ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+                 } else {
+                     if (g_hd_frame_request && !dbl) {
+                         native_row_prepare(&native);
+-                        hd_frame_row(&m->vdp, row, native.indices, native.width);
++                        hd_frame_row(&m->vdp, row, native.indices, native.width, line == active_h - 1);
+                     }
+ #if GENESIS_FINAL_PIXEL_PIPELINE
+                     if(pixels && pixels->indexed) {
+diff --git a/runner/video/genesis_machine.h b/runner/video/genesis_machine.h
+index d5d02e5..f19682d 100644
+--- a/runner/video/genesis_machine.h
++++ b/runner/video/genesis_machine.h
+@@ -112,6 +112,10 @@ void genesis_hd_set_margin_argb_hook(GenesisHdMarginArgbHook hook, void *user);
+ typedef void (*GenesisHdRowHook)(void *user, const GVDP *vdp, int line, int sub, int scale,
+                                  int width, int margin, const uint8_t *sprite, uint32_t *row);
+ void genesis_hd_set_row_hook(GenesisHdRowHook hook, void *user);
++/* Set by the game: run fn(ctx, 0..n-1) on several threads and return when all are done. The HD rows
++ * after the first one of a frame are then kept back while the VDP's state stays the same and drawn
++ * together; layer, margin, text, sprite and row hooks must only read shared state after line 0. */
++extern void (*g_hd_parallel)(int n, void (*fn)(void *ctx, int i), void *ctx);
+ /* F10: when set, the game decides what the key shows; the HD frame itself stays on. */
+ extern void (*g_hd_toggle_hook)(void);
+ 
+diff --git a/runner/video/genesis_vdp.c b/runner/video/genesis_vdp.c
+index feb7d96..c61a108 100644
+--- a/runner/video/genesis_vdp.c
++++ b/runner/video/genesis_vdp.c
+@@ -351,8 +351,11 @@ static void set_register(GVDP *v, unsigned index, uint8_t value)
+     if (index < GVDP_NUM_REGISTERS) v->reg[index] = value;
+ }
+ 
++void (*g_gvdp_before_write)(void);
++
+ void gvdp_write_control(GVDP *v, uint16_t value)
+ {
++    if (g_gvdp_before_write) g_gvdp_before_write();
+     if (!v->control_pending) {
+         if ((value & 0xC000) == 0x8000) {
+             /* Register write: 10rr rrrr dddd dddd */
+@@ -378,6 +381,7 @@ void gvdp_write_control(GVDP *v, uint16_t value)
+ 
+ void gvdp_write_data(GVDP *v, uint16_t value)
+ {
++    if (g_gvdp_before_write) g_gvdp_before_write();
+     v->control_pending = 0;
+     evt_push(v, GVDP_EVT_DATA, v->code, v->address, value, REG_AUTOINC(v), 0, 0,
+              v->dma_fill_pending ? GVDP_SKIP_FILL_TRIGGER : 0);
+@@ -1419,8 +1423,18 @@ typedef struct HdTileCache {
+     uint8_t smoothed;                 /* smooth[] below is made for this pattern */
+     uint32_t stamp;
+ } HdTileCache;
++/* HD rows may be rendered on several threads (genesis_machine.c, g_hd_parallel): line buffers
++ * belong to the thread. The tile cache is shared: gvdp_hd_prepare resolves every tile before the
++ * threads start, in a fixed order, so a glyph's cell does not depend on which row came first. (A
++ * smoothed tile is made on first use; two threads doing it at once write the same bytes.) */
++#if defined(_MSC_VER)
++#define HD_TLS __declspec(thread)
++#else
++#define HD_TLS _Thread_local
++#endif
+ static HdTileCache s_hd_cache[2048];
+ static uint32_t    s_hd_stamp = 1;
++static int         s_hd_prepared;
+ static uint8_t     s_hd_smooth[2048][32 * 32];
+ static int         s_hd_smooth_on;
+ void gvdp_hd_set_smooth(int on) { s_hd_smooth_on = on != 0; }
+@@ -1628,6 +1642,14 @@ static const HdTileCache *hd_resolve(const GVDP *v, unsigned ti)
+     return c;
+ }
+ 
++void gvdp_hd_prepare(const GVDP *v, int on)
++{
++    s_hd_prepared = on;
++    if (!on) return;
++    s_hd_stamp++;
++    for (unsigned ti = 0; ti < 2048u; ti++) hd_resolve(v, ti);
++}
++
+ /* Nibble of tile `ti` at HD coordinate (u, w) in 0..8S-1 (already flipped). */
+ static inline unsigned hd_texel_e(const GVDP *v, const HdEntry *e, unsigned lo, unsigned hi,
+                                   unsigned ti, unsigned u, unsigned w, unsigned S)
+@@ -1665,8 +1687,9 @@ typedef struct HdSpritePos {
+     uint8_t used, done, lo, hi;
+     const HdEntry *entry;
+ } HdSpritePos;
+-static HdSpritePos s_hd_spos[HD_SPOS_SLOTS];
+-static int s_hd_spos_line = 1 << 30;
++static HD_TLS HdSpritePos *s_hd_spos;            /* [HD_SPOS_SLOTS] */
++static HD_TLS int s_hd_spos_line;
++void gvdp_hd_thread_begin(void) { s_hd_spos_line = 1 << 30; }
+ 
+ static unsigned hd_spos_hash(int x, int y)
+ {
+@@ -1686,7 +1709,7 @@ static HdSpritePos *hd_spos_find(int x, int y)
+ 
+ static void hd_spos_build(const GVDP *v)
+ {
+-    memset(s_hd_spos, 0, sizeof s_hd_spos);
++    memset(s_hd_spos, 0, HD_SPOS_SLOTS * sizeof *s_hd_spos);
+     uint16_t sat = (uint16_t)((REG_SPRITE_NT(v) & 0x7F) << 9);
+     int link = 0, max_sprites = MODE4_H40(v) ? 80 : 64;
+     for (int n = 0; n < max_sprites; n++) {
+@@ -1788,11 +1811,12 @@ void gvdp_hd_set_hooks(GvdpHdLayerHook layers, GvdpHdSpriteHook sprite, void *us
+ 
+ /* Side margins (genesis_vdp.h): planes A/B of the left and right margin. */
+ #define GVDP_HD_MARGW (GVDP_HD_MAX_MARGIN * GVDP_HD_MAX_SCALE)
+-static int               s_hd_margin, s_hd_margin_was_drawn;
++static int               s_hd_margin;
++static HD_TLS int        s_hd_margin_was_drawn;
+ static GvdpHdMarginHook  s_hd_margin_hook;
+ static void             *s_hd_margin_user;
+-static uint8_t s_hd_ml[2][GVDP_HD_MAX_SCALE][GVDP_HD_MARGW];
+-static uint8_t s_hd_mr[2][GVDP_HD_MAX_SCALE][GVDP_HD_MARGW];
++static HD_TLS uint8_t s_hd_ml[2][GVDP_HD_MAX_SCALE][GVDP_HD_MARGW];
++static HD_TLS uint8_t s_hd_mr[2][GVDP_HD_MAX_SCALE][GVDP_HD_MARGW];
+ static const uint8_t s_hd_mzero[GVDP_HD_MARGW] = {0};
+ 
+ void gvdp_hd_set_margin(int px)
+@@ -1806,17 +1830,17 @@ void gvdp_hd_set_margin_hook(GvdpHdMarginHook hook, void *user)
+ }
+ int gvdp_hd_margin_drawn(void) { return s_hd_margin_was_drawn; }
+ 
+-static uint8_t s_hd_a[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_b[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_si[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_so[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_sh[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_ss[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_sl[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+-static uint8_t s_hd_drawn[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_a[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_b[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_si[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_so[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_sh[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_ss[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_sl[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
++static HD_TLS uint8_t s_hd_drawn[GVDP_HD_MAX_SCALE][GVDP_HD_MAXW];
+ 
+ static int (*s_hd_covered)(int line);
+-static uint8_t s_hd_hidden[GVDP_HD_MAX_SCALE];
++static HD_TLS uint8_t s_hd_hidden[GVDP_HD_MAX_SCALE];
+ int gvdp_hd_row_hidden(int sub) { return s_hd_hidden[sub & (GVDP_HD_MAX_SCALE - 1)]; }
+ void gvdp_hd_set_covered_hook(int (*covered)(int line)) { s_hd_covered = covered; }
+ static GvdpHdTextHook s_hd_text_hook;
+@@ -1915,15 +1939,24 @@ static void hd_sprites(const GVDP *v, int line, unsigned S, int w)
+     }
+ }
+ 
++int gvdp_hd_supported(const GVDP *v)
++{
++    int w = gvdp_screen_width(v);
++    return s_hd_scale && !MODE4_IM2(v) && !s_host_sprites && !s_ext_tiles &&
++           !s_sprite_patterns[0] && !s_sprite_patterns[1] && !s_ws_bgdiag &&
++           !clamp_ws_extra(w) && s_ws_canvas_w <= w;
++}
++
+ int gvdp_render_scanline_hd(GVDP *v, int line, uint8_t *out, int stride)
+ {
+     unsigned S = (unsigned)s_hd_scale;
+-    if (!S || MODE4_IM2(v) || s_host_sprites || s_ext_tiles ||
+-        s_sprite_patterns[0] || s_sprite_patterns[1] || s_ws_bgdiag)
+-        return 0;
++    if (!gvdp_hd_supported(v) || line < 0 || line >= GVDP_MAX_HEIGHT) return 0;
++    if (!s_hd_spos) {
++        s_hd_spos = (HdSpritePos *)calloc(HD_SPOS_SLOTS, sizeof *s_hd_spos);
++        s_hd_spos_line = 1 << 30;
++        if (!s_hd_spos) abort();
++    }
+     int w = gvdp_screen_width(v);
+-    if (clamp_ws_extra(w) || s_ws_canvas_w > w || line < 0 || line >= GVDP_MAX_HEIGHT)
+-        return 0;
+     int total = w * (int)S;
+     int moff = s_hd_margin * (int)S;                    /* margin columns on each side */
+     uint8_t backdrop = (uint8_t)(REG_BACKDROP(v) & 0x3F);
+@@ -1936,7 +1969,7 @@ int gvdp_render_scanline_hd(GVDP *v, int line, uint8_t *out, int stride)
+         }
+         return total + 2 * moff;
+     }
+-    s_hd_stamp++;
++    if (!s_hd_prepared) s_hd_stamp++;
+ 
+     int wt = plane_tiles(REG_PLANE_SIZE(v) & 3), ht = plane_tiles((REG_PLANE_SIZE(v) >> 4) & 3);
+     uint16_t base_a = (uint16_t)((REG_PLANEA_NT(v) & 0x38) << 10);
+diff --git a/runner/video/genesis_vdp.h b/runner/video/genesis_vdp.h
+index 232212f..ed8ff66 100644
+--- a/runner/video/genesis_vdp.h
++++ b/runner/video/genesis_vdp.h
+@@ -265,6 +265,11 @@ int  gvdp_active_width(const GVDP *v);
+ /* Diagnostic: force Plane B hscroll constant (line 0) + mark its wrap column. */
+ void gvdp_set_bgdiag(int on);
+ int gvdp_display_enabled(const GVDP *v);
++/* Rows kept back for parallel rendering (genesis_machine.c): called before the VDP's state changes. */
++extern void (*g_gvdp_before_write)(void);
++int  gvdp_hd_supported(const GVDP *v);   /* gvdp_render_scanline_hd can draw this mode */
++void gvdp_hd_prepare(const GVDP *v, int on);   /* before / after rows are rendered on several threads */
++void gvdp_hd_thread_begin(void);         /* a thread starts on rows of another VDP state */
+ int gvdp_interlace_double(const GVDP *v);       /* 1 = interlace mode 2        */
+ int gvdp_output_height(const GVDP *v);          /* raster height x2 in IM2     */
+ 

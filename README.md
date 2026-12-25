@@ -1,118 +1,158 @@
-# Advanced Daisenryaku – native port and translation
+# 大战略：德意志闪电战 高清中文版
 
-*Advanced Daisenryaku: Deutsch Dengeki Sakusen* (Sega Mega Drive, 1991, released only in Japan)
-as a native game for macOS and Windows, in English, German, French and Spanish.
+**Advanced Daisenryaku HD CN** · [English](#english)
 
-Unofficial fan project. **No game data is included – you need your own ROM.**
+1991 年 Mega Drive 游戏《Advanced Daisenryaku: Deutsch Dengeki Sakusen》的非官方 Windows 移植，
+带高清画面、简体中文译文和可选的规则改进。
 
-![Zoomed-out map across the full 16:9 width](docs/images/zoomed-map.png)
+- **这是修改版（fork）。** 它基于 hexporter 的
+  [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku)（原生移植和英、德、法、西译文）
+  和 Matthew Stanley 的 [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp)（静态重编译框架）。
+  本项目与这两位作者、SEGA 和 SystemSoft 均无关系，也未得到他们的认可。
+- **不含游戏 ROM。** 需要你自备日版卡带的 ROM。
+- **免费，禁止商用**，许可证为 PolyForm Noncommercial 1.0.0。
+- **问题请报到[本仓库的 Issues](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/issues)**，不要报到上游。
+
+![地图和小地图](docs/images/map.jpg)
 
 | | |
 |---|---|
-| ![Battle](docs/images/battle.png) | ![Campaign briefing](docs/images/briefing.png) |
+| ![战斗](docs/images/battle.jpg) | ![任务简报](docs/images/briefing.jpg) |
+| ![功能开关](docs/images/menu.jpg) | |
 
-## About the game
+## 关于游戏
 
-*Advanced Daisenryaku* is a turn-based strategy game of the Second World War in Europe and North
-Africa, played on a hex map. It is a Mega Drive entry of *Daisenryaku* ("Great Strategy"), a
-Japanese wargame series that began on home computers in 1985 – one of the oldest of its kind,
-and hardly known outside Japan.
+二战题材的六角格回合制战略游戏。你指挥德军，从 1939 年入侵波兰打起。战役模式有 43 张地图，胜利的快慢决定
+下一张地图；部队跨地图保留并积累经验。另有可以单独选择剧本的标准模式。原作只在日本发售。
 
-You lead the German army from the invasion of Poland in 1939 onwards. The campaign has 43 maps,
-and how well you win decides where it goes next: a quick, decisive victory opens other
-battles than a narrow one, up to alternative history such as an invasion of Britain or a push
-to the Urals. Your units carry over from map to map and gain experience. Between battles you
-spend your money on new units and on developing new types; on the map, fuel, ammunition,
-supply, weather and the fog of war matter. Battles are shown as short animated scenes. Besides
-the campaign there is a standard mode with single scenarios.
+## 本版的新内容
 
-**If you know these, you will feel at home:** *Nectaris* (*Military Madness*), *Battle Isle* 1
-and 2 and *History Line 1914–1918* share the hex map, the turn-based moves and the animated
-combat scenes; *Panzer General* is the closest Western relative – the Second World War from the
-German side, a campaign that branches on how well you win, and a core army that grows with
-you. Nintendo's *Advance Wars* comes from the same Japanese tradition of console wargames –
-lighter, on a square grid, but with the same loop of moving, capturing cities and building
-units. *Advanced Daisenryaku* is bigger and more tactical than all of these and goes further 
-into the details.
+**画面**
+- 全彩高清地图、战斗背景和战略地图，全部 690 个单位都有高清图；F10 随时切回原版画面。
+- 小地图和 16:9 画面；地图有近、远、原版三档（F9）。
+- 状态栏显示已出击部队数和上限。
 
-## Features
+**中文**
+- 简体中文译文根据日文原文自行翻译，包括菜单、名称、任务简报、战果和片头，没有使用其他汉化版的内容。
+- 游戏内可以切换中、英、德、法、西、日文。Esc 菜单始终是中文。
+- 切到原版画面时，部队、武器、地形等名称显示英文。
 
-- Runs natively on Apple silicon Macs and Windows x64, no emulator.
-- Complete English translation: menus, unit and country names, campaign briefings and results,
-  intro, epilogue. German, French and Spanish are translated from the English and not yet
-  reviewed by native readers. The original Japanese is one menu row away.
-- Sharp HD text in a modern typeface, 16:9 picture.
-- Zoomed-out map that shows the whole width of the battlefield.
-- Fast-forward, and automatic fast-forward during the enemy's turn.
-- Campaign extras: last date for a great victory on the turn screen, campaign start in a later
-  year, restart of the current map.
+**操作**
+- 鼠标、键盘和手柄，按键可以在 Esc 菜单里修改。
+- 10 个快速存档位置、可调速度、敌方回合加速、一键全自动执行、超出移动范围时直接设定行军目标。
 
-## Getting started
+**规则开关**（Esc →“功能开关”，可以随时切换）
 
-1. Download the zip for your system from the
-   [Releases page](https://github.com/hexporter/advanced-daisenryaku/releases).
-2. Have your dump of the **Japanese cartridge** ready (Japan, Rev A): 1,048,576 bytes,
-   CRC32 `E0D5E18A`, an unzipped `.md` or `.bin` file. The game asks for it on the first start
-   and applies the translation to a copy; your file is not changed.
-3. **Mac** (Apple silicon, macOS 11 Big Sur or newer): move `Advanced Daisenryaku.app` to
-   Applications. The app is not notarized by Apple: the first time, right-click it → Open →
-   Open.
-   **Windows** (x64): unzip the folder and start `Advanced Daisenryaku.exe`. SmartScreen may
-   ask once ("More info" → "Run anyway").
+| 开关 | 默认 | 作用 |
+|---|---|---|
+| 战役过关奖励 | **开** | 战役获胜得到一个缴获的单位（少数地图没有） |
+| 飞机不阻挡地面部队 | **开** | 敌方飞机不再挡住地面部队和舰船 |
+| 格纳库 | 关 | 单位可以收起并在以后出击，最多 250 个，不占名额 |
+| 名额只限出击部队 | 关 | 没有出击的单位不占名额 |
+| 机场周围补给 | 关 | 飞机在机场旁边一格也能补充燃料和弹药 |
+| 回合开始时自动补给 | 关 | 能补给的单位自动补给，价格和条件不变 |
+| 载具和反坦克炮全部可生产 | 关 | 已研发的运输载具和牵引反坦克炮都能生产 |
+| 单位载具 | 关 | 步兵和牵引火炮可以买一辆载具，随时上车、下车 |
+| 步兵配反坦克炮 | 关 | 步兵可以多带一门牵引反坦克炮 |
+| 进化后保留经验 | 关 | 步兵保留 200，其他单位 150（原版清零） |
+| 自走炮移动后攻击 | 关 | 坦克歼击车移动后也能攻击，先手降低 |
 
-## Controls
+全部关闭就是原版规则。
 
-| Xbox-style pad | Mega Drive button |
-|---|---|
-| X | A |
-| A | B |
-| B | C |
-| Start | Start |
+## 安装
 
-| Input | Effect |
-|---|---|
-| Right trigger | fast-forward (the further you press, the faster) |
-| F9 | zoomed-out map on/off |
-| F10 | HD text and tiles / original pixels |
-| Esc, closing the window | quit (the game saves its battery memory) |
+需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。目前只提供 Windows 版。
 
-The layout can be changed in `settings.ini` in the data folder (below).
+1. 从[本仓库的 Releases](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/releases)下载
+   `AD-HD-CN-v0.1.0-windows-x64.zip`，解压到任意文件夹。
+2. 准备日版 Rev A 的 ROM：1,048,576 字节，CRC32 `E0D5E18A`，未压缩的 `.md` 或 `.bin`。
+3. 启动 `Advanced Daisenryaku HD CN.exe`，选择 ROM。只问一次；补丁打在副本上，不修改你的文件。
 
-## Settings in the game
+程序没有数字签名，SmartScreen 可能拦截。请先核对下载文件的 SHA-256，再选“更多信息”→“仍要运行”。
+如果杀毒软件报警，请不要关闭它，到 Issues 反馈。
 
-System menu → System:
+它和上游版本的程序名、数据文件夹都不同，可以同时安装。
 
-- **Language** – English, Deutsch, Français, Español, 日本語. Until you choose one, the game
-  follows your system language.
-- **HD map** – the zoomed-out map on or off.
-- **Fast enemy turn** and **Enemy battles** – how fast the computer's turn and its battles run.
+## 操作
 
-Title menu: **CAMPAIGN START** picks the year the campaign begins in; **QUIT GAME** ends the
-game. All settings are kept between launches.
+| 键盘 | 手柄（Xbox） | 作用 |
+|---|---|---|
+| 方向键 | 十字键、左摇杆 | 移动光标 |
+| Z / X / C / 回车 | A / B / X / START | 确定 / 取消 / 地图菜单 / 开始 |
+| Esc | SELECT | 菜单 |
+| F3 | Y | 全自动执行 |
+| F4 | RB | 切换快速存档位置 |
+| F5 / F7 | 按下左 / 右摇杆 | 快速存档 / 读档 |
+| F6 | LT | 切换速度 |
+| Tab | RT | 按住加速 |
+| F9 | LB | 地图大小 |
+| F10 | – | 高清 / 原版画面 |
+| F11 | – | 全屏 |
 
-## Your files
+鼠标：左键确定，右键取消，中键打开地图菜单，点小地图跳到该处。
 
-Save games and settings live in `~/Library/Application Support/Advanced Daisenryaku` (Mac) or
-`%APPDATA%\Advanced Daisenryaku` (Windows):
+## 存档
 
-| File | Contents |
-|---|---|
-| `ad-tr.srm` | save games (the cartridge's battery memory) – back this up |
-| `settings.ini` | controls and display |
-| `run.log` | messages of the last start – please attach it to bug reports |
+存档和设置在 `%APPDATA%\Advanced Daisenryaku HD CN`。备份时退出游戏，复制整个文件夹。
+`ad-tr.srm` 是游戏内的存档；快速存档（`quick*.state`）换版本后可能不能用。
 
-## Problems and feedback
+用其他 ROM 或旧版本做的存档，势力和剧本名称可能显示错误，可以用
+[`tools/srm_convert.py names`](docs/notes/saving.md#a-save-from-another-build) 转换。
 
-Please open an issue on the
-[Issues page](https://github.com/hexporter/advanced-daisenryaku/issues) and attach `run.log`.
+## 编译
 
-## Developers
+需要 Visual Studio 2022 生成工具、Git、Python 3.11 以上（Pillow、NumPy）和日版 ROM。
+segagenesisrecomp 会自动下载到同级目录并打上本项目的补丁：
 
-Building from source, how the port works and how to contribute: [`DEVELOPMENT.md`](DEVELOPMENT.md).
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Rom "日版 ROM 的路径.md"
+```
 
-## Licence and credits
+完成后运行 `play-hd.bat`。准备工作和打包见 [`DEVELOPMENT.md`](DEVELOPMENT.md) 和
+[`docs/notes/windows.md`](docs/notes/windows.md)（英文）。Mac 的脚本来自上游，本版没有在 Mac 上编译或测试。
 
-Made with the static recompiler [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp).
-PolyForm Noncommercial 1.0.0 (`LICENSE`): free to use, change and share, not to sell. Details,
-the typeface licence and credits: `NOTICE.md`. *Advanced Daisenryaku* is a trademark of its
-owners; this project is not affiliated with or endorsed by them.
+## 美术的来源
+
+- 战斗背景、地形，以及部分单位和人物，由**图像生成模型**制作，再用程序处理。
+- 其余单位由**代码绘制**（`tools/hd/drawn*.py`），参照历史照片和侧视图；有些型号没有找到侧视图，细节可能不准确。
+- 中文字形来自 Noto Sans SC，西文字形来自 Nunito Sans。声音和音乐来自你自己的 ROM。
+
+## 许可和致谢
+
+代码、译文和美术按 [PolyForm Noncommercial 1.0.0](LICENSE) 发布：可以免费使用、修改和分享，不得出售。
+第三方组件和字体见 [`NOTICE.md`](NOTICE.md)。
+
+- **hexporter**：原生移植、HD 文字、16:9 画面，以及英、德、法、西译文。
+- **Matthew Stanley**：segagenesisrecomp。
+- **Nebelwurfer HQ**：2002 年的英文菜单补丁，上游英文译文的参考。
+
+游戏的商标和版权属于各自的权利人。本仓库和发布包不含 ROM。发布的程序含有由游戏代码翻译成的机器码，补丁含有改动过的数据；
+上述许可不授予原游戏的任何权利。
+
+---
+
+## English
+
+An unofficial, modified version (fork) of hexporter's
+[advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku), the native port of the 1991 Mega Drive strategy game,
+built with Matthew Stanley's [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp). Not affiliated with or endorsed
+by either of them, SEGA or SystemSoft. Free and non-commercial (PolyForm Noncommercial 1.0.0).
+
+**No ROM included:** you need your own dump of the Japanese cartridge, Rev A (1,048,576 bytes, CRC32 `E0D5E18A`).
+
+What this fork adds:
+
+- full-colour HD art for the map, battles and all 690 units (F10 shows the original pixels), and a minimap;
+- a Simplified Chinese translation of our own, made from the Japanese original;
+- mouse control, an Esc menu (in Chinese only) with key settings, save states and speed;
+- optional rules. On by default: captured units as campaign rewards, and aircraft that do not block ground units. Off by default:
+  a hangar for 250 units, vehicles and anti-tank guns for infantry, automatic supply and more.
+
+The game starts in Chinese. To change the language, press C three times on the map, choose 系统 and go to the last row
+(English, Deutsch, Français, Español, 日本語); the choice is kept.
+
+Part of the art (backdrops, terrain, some units and figures) was made with an image model. The other units are drawn by code after
+historical photographs and side views.
+
+Windows x64 only; the Mac scripts come from upstream and are untested here. Building: [`DEVELOPMENT.md`](DEVELOPMENT.md). Please report
+problems in [this repository's issues](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/issues), not upstream.

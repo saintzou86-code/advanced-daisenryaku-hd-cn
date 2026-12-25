@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
-project(AdvancedDaisenryakuRecomp VERSION 0.1.2 LANGUAGES C CXX)
+# The version of this fork (Advanced Daisenryaku HD CN), counted apart from upstream's.
+project(AdvancedDaisenryakuRecomp VERSION 0.1.0 LANGUAGES C CXX)
 
 # Native port of Advanced Daisenryaku via segagenesisrecomp.
 # Template: RocketKnightAdventuresRecomp/CMakeLists.txt (without launcher UI, widescreen, release packaging).
@@ -72,7 +73,7 @@ genesisrecomp_add_generated_sources(GENERATED_SOURCES ad "${GAME_DIR}" "ad-${AD_
 genesisrecomp_runner_sources(RUNNER_SOURCES
     TRACE "${GEN_ENABLE_TRACE}" REVERSE_DEBUG "${SONIC_REVERSE_DEBUG}")
 
-add_executable(ADRecomp ${RUNNER_SOURCES} ${GENERATED_SOURCES} "${GAME_DIR}/ad_spec.c" "${GAME_DIR}/ad_mapzoom.c" "${GAME_DIR}/ad_record.c" "${GAME_DIR}/ad_lang.c" "${GAME_DIR}/ad_frame.c" "${GAME_DIR}/ad_restart.c")
+add_executable(ADRecomp ${RUNNER_SOURCES} ${GENERATED_SOURCES} "${GAME_DIR}/ad_spec.c" "${GAME_DIR}/ad_mapzoom.c" "${GAME_DIR}/ad_record.c" "${GAME_DIR}/ad_lang.c" "${GAME_DIR}/ad_frame.c" "${GAME_DIR}/ad_restart.c" "${GAME_DIR}/ad_mouse.c" "${GAME_DIR}/ad_hd.c" "${GAME_DIR}/ad_quick.c" "${GAME_DIR}/ad_pool.c" "${GAME_DIR}/ad_menu.c" "${GAME_DIR}/ad_ground.c" "${GAME_DIR}/ad_minimap.c" "${GAME_DIR}/ad_extra.c")
 add_dependencies(ADRecomp ${GENERATED_SOURCES_TARGET})
 target_compile_definitions(ADRecomp PRIVATE
     INCLUDE_GENERATED_CODE=1 ENABLE_RECOMPILED_CODE=1 OWN_BACKEND=1
@@ -106,11 +107,14 @@ if(WIN32)
     # UTF-8 process code page: paths with non-ASCII letters (user name in %APPDATA%).
     set(AD_WIN_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/utf8.manifest")
     target_sources(ADRecomp PRIVATE "${AD_WIN_MANIFEST}")
-    # Launcher for players (packaged as "Advanced Daisenryaku.exe" by tools/release_windows.sh):
+    # Launcher for players (packaged as "Advanced Daisenryaku HD CN.exe" by tools/package.ps1):
     # a GUI program with a plain main(); launcher.rc gives it the icon.
     add_executable(ADLauncher WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.rc" "${AD_WIN_MANIFEST}")
     target_link_libraries(ADLauncher PRIVATE comdlg32 user32)
+    string(REPLACE "." "," _ad_commas "${PROJECT_VERSION}")
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.rc" APPEND PROPERTY COMPILE_DEFINITIONS
+        "AD_VERSION=\"${PROJECT_VERSION}\"" "AD_VERSION_COMMAS=${_ad_commas},0")
     if(MSVC)
         target_link_options(ADLauncher PRIVATE "/ENTRY:mainCRTStartup")
         target_compile_options(ADLauncher PRIVATE /utf-8 /W3)

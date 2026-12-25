@@ -1,0 +1,369 @@
+From a6bfc42d3e9d605a2bdc2cc9216565f8d8db67ef Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:46:09 -0800
+Subject: [PATCH] Faster main CPU: RAM and ROM skip the bus model while the
+ budget cannot be spent
+
+---
+ runner/glue.c | 141 ++++++++++++++++++++++++++++++++++++++++----------
+ runner/main.c |  11 ++--
+ 2 files changed, 122 insertions(+), 30 deletions(-)
+
+diff --git a/runner/glue.c b/runner/glue.c
+index 9678eef..856a33c 100644
+--- a/runner/glue.c
++++ b/runner/glue.c
+@@ -239,11 +239,14 @@ static void instruction_watchdog_reset(void)
+     s_insn_watchdog_base = g_native_insn_count;
+ }
+ 
+-static void instruction_watchdog_check(void)
++/* The reports stay out of line: their buffers would cost every bus access a stack check. */
++#if defined(_MSC_VER)
++#define GLUE_COLD __declspec(noinline)
++#else
++#define GLUE_COLD __attribute__((noinline))
++#endif
++static GLUE_COLD void instruction_watchdog_fire(void)
+ {
+-    if (g_native_insn_count - s_insn_watchdog_base < INSN_WATCHDOG_LIMIT)
+-        return;
+-
+     char reason[160];
+ #if SONIC_REVERSE_DEBUG
+     snprintf(reason, sizeof(reason),
+@@ -279,6 +282,11 @@ static void instruction_watchdog_check(void)
+     exit(2);
+ }
+ 
++static inline void instruction_watchdog_check(void)
++{
++    if (g_native_insn_count - s_insn_watchdog_base >= INSN_WATCHDOG_LIMIT) instruction_watchdog_fire();
++}
++
+ /* VDP control-port capture used to live here as a separate
+  * file-backed printf log (--vdp-ctrl-log PATH). Retired in favor of
+  * the always-on Tier 1 store ring: arm `rdb_range 0xC00000 0xC00007`
+@@ -325,12 +333,8 @@ static void dump_bus_ring(void)
+     }
+ }
+ 
+-static void watchdog_check(uint32_t addr, int is_write, uint32_t val)
++static GLUE_COLD void watchdog_fire(uint32_t addr, int is_write)
+ {
+-    (void)val;
+-    if (++s_watchdog_counter != WATCHDOG_LIMIT)
+-        return;
+-
+     char reason[128];
+     snprintf(reason, sizeof(reason),
+              "watchdog: %u bus accesses without yield", s_watchdog_counter);
+@@ -340,6 +344,12 @@ static void watchdog_check(uint32_t addr, int is_write, uint32_t val)
+     exit(2);
+ }
+ 
++static inline void watchdog_check(uint32_t addr, int is_write, uint32_t val)
++{
++    (void)val;
++    if (++s_watchdog_counter == WATCHDOG_LIMIT) watchdog_fire(addr, is_write);
++}
++
+ /* =========================================================================
+  * Internal glue state
+  * ========================================================================= */
+@@ -474,8 +484,10 @@ static uint32_t s_game_fiber_resume_pc = 0;
+ static GlueYieldSite s_yield_site = GLUE_YIELD_NONE;
+ GlueYieldSite glue_yield_site(void) { return s_yield_site; }
+ 
++static void main_cpu_settle(void);      /* fwd: defined with check_cycle_budget */
+ static void yield_to_main(GlueYieldSite site)
+ {
++    main_cpu_settle();
+     s_yield_site = site;
+     fiber_switch(s_main_fiber);
+ }
+@@ -656,6 +668,13 @@ static int create_game_fiber(uint32_t resume_pc)
+ #include "main_cpu_clock.h"
+ static MainCpuClock s_main_cpu_clock;
+ static uint32_t s_main_cpu_stalls;
++
++/* Fast window (main_cpu_divisor > 1 only): while fewer cycles than this have passed since
++ * s_budget_cyc_seen the budget cannot be spent, so RAM and ROM accesses skip the bus model and the
++ * budget check. 0 = every access takes the full path, always so at native speed. */
++static uint32_t s_fast_window, s_fast_rom_end;
++static void fast_window_set(void);
++#define FAST_WINDOW_OPEN() ((uint32_t)(g_audio_cycle_counter - s_budget_cyc_seen) < s_fast_window)
+ static int s_irq_in_progress = 0; /* also excludes interleaved IRQs from acceleration */
+ static int     s_game_yielded_vblank = 0;
+ static int s_state_requested,s_state_parked;
+@@ -740,6 +759,8 @@ void glue_run_game_chunk(uint32_t cycles)
+     s_main_cpu_stalls = 0;
+     s_cycle_budget = (int32_t)cycles;
+     s_budget_cyc_seen = g_audio_cycle_counter;  /* drain from here (see check_cycle_budget) */
++    s_fast_rom_end = gbus_sram_size(&g_machine.bus) && g_machine.bus.sram_base < 0x400000u ? g_machine.bus.sram_base : 0x400000u;
++    fast_window_set();
+     s_interleave_active = 1;
+     instruction_watchdog_reset();
+     /* A quicksave samples a naturally parked frame. Do not suppress guest
+@@ -748,6 +769,7 @@ void glue_run_game_chunk(uint32_t cycles)
+     fiber_switch(s_game_fiber);
+     instruction_watchdog_reset();
+     s_interleave_active = 0;
++    s_fast_window = 0;
+ }
+ 
+ /* Called from bus access macro to check the interleave budget (separate
+@@ -765,23 +787,35 @@ void glue_run_game_chunk(uint32_t cycles)
+  * queue-read where hardware places it after (the S3 giant-ring entry-sound
+  * kill). */
+ uint64_t g_chunk_yield_count = 0;
++static void fast_window_set(void)
++{
++    s_fast_window = s_main_cpu_divisor > 1 && s_cycle_budget > 0 && !s_irq_in_progress && !s_own_vint_latched && !s_main_cpu_stalls
++        ? (uint32_t)s_cycle_budget * s_main_cpu_divisor - s_main_cpu_clock.remainder : 0;
++}
++
++static void main_cpu_settle(void)
++{
++    if (!s_interleave_active || s_in_vblank_service) return;
++    uint32_t now = g_audio_cycle_counter;
++    if (s_main_cpu_divisor > 1 && !s_irq_in_progress && now > s_budget_cyc_seen) {
++        uint32_t elapsed = now - s_budget_cyc_seen;
++        uint32_t scaled = main_cpu_elapsed(&s_main_cpu_clock, elapsed,
++                                           s_main_cpu_stalls, s_main_cpu_divisor);
++        /* Normalize BEFORE the bus operation stamps sound writes. Merely
++         * enlarging the budget would send audio events into future frames. */
++        g_audio_cycle_counter -= elapsed - scaled;
++        now = g_audio_cycle_counter;
++    }
++    s_main_cpu_stalls = 0;
++    if (now > s_budget_cyc_seen)
++        s_cycle_budget -= (int32_t)(now - s_budget_cyc_seen);
++    s_budget_cyc_seen = now;   /* also re-syncs after the per-frame reset */
++}
++
+ static void check_cycle_budget(void)
+ {
+     if (s_interleave_active && !s_in_vblank_service) {
+-        uint32_t now = g_audio_cycle_counter;
+-        if (s_main_cpu_divisor > 1 && !s_irq_in_progress && now > s_budget_cyc_seen) {
+-            uint32_t elapsed = now - s_budget_cyc_seen;
+-            uint32_t scaled = main_cpu_elapsed(&s_main_cpu_clock, elapsed,
+-                                               s_main_cpu_stalls, s_main_cpu_divisor);
+-            /* Normalize BEFORE the bus operation stamps sound writes. Merely
+-             * enlarging the budget would send audio events into future frames. */
+-            g_audio_cycle_counter -= elapsed - scaled;
+-            now = g_audio_cycle_counter;
+-        }
+-        s_main_cpu_stalls = 0;
+-        if (now > s_budget_cyc_seen)
+-            s_cycle_budget -= (int32_t)(now - s_budget_cyc_seen);
+-        s_budget_cyc_seen = now;   /* also re-syncs after the per-frame reset */
++        main_cpu_settle();
+         if (s_cycle_budget <= 0) {
+             /* This is a real cooperative yield to the scanline scheduler.
+              * Keep the bus watchdog's "without yield" window aligned with
+@@ -800,7 +834,8 @@ static void check_cycle_budget(void)
+              * next bus access instead of the next chunk boundary. */
+             s_watchdog_counter = 0;
+             yield_to_main(GLUE_YIELD_IRQPOLL);
+-        }
++        } else
++            fast_window_set();
+     }
+ }
+ 
+@@ -829,6 +864,7 @@ void glue_charge_68k_stall(uint32_t cycles)
+     g_audio_cycle_counter += cycles;
+     if (s_interleave_active && !s_in_vblank_service)
+         s_main_cpu_stalls += cycles;
++    s_fast_window = 0;      /* the freeze counts at native speed */
+ }
+ 
+ /* Called from Clown68000_Interrupt during Iterate when VBlank/HBlank fires. */
+@@ -998,6 +1034,7 @@ static void own_run_handler_interleaved(int level, GVDP *vdp)
+     g_cpu.A[7] = STK;
+     g_cpu.SR = (uint16_t)((g_cpu.SR & ~0x0700u) | ((uint16_t)(level & 7) << 8));
+     s_irq_in_progress = 1;
++    s_fast_window = 0;
+     uint8_t saved_vb = vdp->in_vblank; vdp->in_vblank = 1;
+     g_rte_pending = 0; g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
+     if (genesis_force_interp()) {
+@@ -1156,7 +1193,7 @@ int genesis_interruptible_native(uint32_t entry,GenesisNativeInstruction step,vo
+     /* Drain prior main-program work with its original headroom before
+      * entering the source-timed helper. Later slices select divisor1 too. */
+     check_cycle_budget();
+-    s_main_cpu_divisor=1;s_main_cpu_clock.remainder=0;
++    s_main_cpu_divisor=1;s_main_cpu_clock.remainder=0;s_fast_window=0;
+     for(unsigned guard=0;guard<10000000u;++guard) {
+         s_native_instruction_open=0;
+         glue_own_vint_service_latched(&g_machine.vdp);
+@@ -1507,7 +1544,8 @@ void glue_check_vblank(void)
+      * Well-behaved games yield every frame (g_cycle_accumulator resets in
+      * glue_end_of_wall_frame) and never reach this. */
+     if (s_interleave_active && !s_in_vblank_service
+-        && g_cycle_accumulator >= 2u * NTSC_CYCLES_PER_WALL_FRAME) {
++        && g_cycle_accumulator >= 2u * NTSC_CYCLES_PER_WALL_FRAME
++        && !FAST_WINDOW_OPEN()) {
+         check_cycle_budget();
+     }
+     return;
+@@ -1642,6 +1680,7 @@ void glue_restart_game_fiber(uint32_t resume_pc)
+     s_cycle_budget = 0;
+     s_main_cpu_divisor = 1;
+     s_main_cpu_clock.remainder = s_main_cpu_stalls = 0;
++    s_fast_window = 0;
+     s_chunk_cycles = 0;
+     s_irq_cycle_debt = 0;
+     s_irq_cycle_debt_level = 0;
+@@ -1769,9 +1808,30 @@ static inline void spin_check(uint32_t byte_addr, int is_write)
+ }
+ 
+ 
++/* The same RAM cell read again and again is a wait for an interrupt: end the slice, or the wait would
++ * burn the whole enlarged budget of every frame. */
++#define FAST_POLL_LIMIT 64
++static uint32_t s_fast_poll_addr;
++static int      s_fast_poll_count;
++static inline void fast_poll(uint32_t byte_addr)
++{
++    if (byte_addr != s_fast_poll_addr) { s_fast_poll_addr = byte_addr; s_fast_poll_count = 0; return; }
++    if (++s_fast_poll_count <= FAST_POLL_LIMIT) return;
++    s_fast_poll_count = 0;
++    s_watchdog_counter = 0;
++    yield_to_main(GLUE_YIELD_SPIN);
++}
++
+ uint16_t m68k_read16(uint32_t byte_addr)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (FAST_WINDOW_OPEN()) {
++        if (byte_addr >= 0xFF0000u) {
++            fast_poll(byte_addr);
++            return (uint16_t)(g_ram[byte_addr & 0xFFFFu] << 8 | g_ram[(byte_addr + 1u) & 0xFFFFu]);
++        }
++        if (byte_addr + 1u < s_fast_rom_end) return (uint16_t)(g_rom[byte_addr] << 8 | g_rom[byte_addr + 1u]);
++    }
+     watchdog_check(byte_addr, 0, 0);
+     bus_ring_push(byte_addr, 1);
+     if (byte_addr == 0xA11100u) {
+@@ -1799,6 +1859,10 @@ static int      s_z80poll_streak    = 0;
+ uint8_t m68k_read8(uint32_t byte_addr)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (FAST_WINDOW_OPEN()) {
++        if (byte_addr >= 0xFF0000u) { fast_poll(byte_addr); return g_ram[byte_addr & 0xFFFFu]; }
++        if (byte_addr < s_fast_rom_end) return g_rom[byte_addr];
++    }
+     watchdog_check(byte_addr, 0, 0);
+     bus_ring_push(byte_addr, 0);
+     /* This bus model grants BUSREQ synchronously in gbus_write16. Latch
+@@ -1871,6 +1935,12 @@ uint8_t m68k_read8(uint32_t byte_addr)
+ uint32_t m68k_read32(uint32_t byte_addr)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (FAST_WINDOW_OPEN()) {
++        const uint8_t *p = NULL;
++        if (byte_addr >= 0xFF0000u && byte_addr <= 0xFFFFFCu) { fast_poll(byte_addr); p = &g_ram[byte_addr & 0xFFFFu]; }
++        else if (byte_addr + 3u < s_fast_rom_end) p = &g_rom[byte_addr];
++        if (p) return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
++    }
+     watchdog_check(byte_addr, 0, 0);
+     bus_ring_push(byte_addr, 2);
+     spin_check(byte_addr, 0);
+@@ -1885,6 +1955,12 @@ uint32_t m68k_read32(uint32_t byte_addr)
+ void m68k_write16(uint32_t byte_addr, uint16_t val)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (byte_addr >= 0xFF0000u && FAST_WINDOW_OPEN() && !g_mem_write_trace_fn) {
++        s_fast_poll_count = 0;
++        g_ram[byte_addr & 0xFFFFu] = (uint8_t)(val >> 8);
++        g_ram[(byte_addr + 1u) & 0xFFFFu] = (uint8_t)val;
++        return;
++    }
+     watchdog_check(byte_addr, 1, val);
+     bus_ring_push(byte_addr, 4);
+     /* 16-bit FM writes land one byte per port per cycle on hardware. The
+@@ -1903,6 +1979,11 @@ void m68k_write16(uint32_t byte_addr, uint16_t val)
+ void m68k_write8(uint32_t byte_addr, uint8_t val)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (byte_addr >= 0xFF0000u && FAST_WINDOW_OPEN() && !g_mem_write_trace_fn) {
++        s_fast_poll_count = 0;
++        g_ram[byte_addr & 0xFFFFu] = val;
++        return;
++    }
+     watchdog_check(byte_addr, 1, val);
+     bus_ring_push(byte_addr, 3);
+     audio_detour_write(byte_addr, val);
+@@ -1922,6 +2003,11 @@ void m68k_write8(uint32_t byte_addr, uint8_t val)
+ void m68k_write32(uint32_t byte_addr, uint32_t val)
+ {
+     byte_addr &= 0xFFFFFFu;
++    if (byte_addr >= 0xFF0000u && FAST_WINDOW_OPEN() && !g_mem_write_trace_fn) {
++        s_fast_poll_count = 0;
++        for (unsigned i = 0; i < 4; i++) g_ram[(byte_addr + i) & 0xFFFFu] = (uint8_t)(val >> (24 - 8 * i));
++        return;
++    }
+     watchdog_check(byte_addr, 1, (uint32_t)(val >> 16));
+     bus_ring_push(byte_addr, 5);
+     /* 32-bit write = two consecutive 16-bit writes. Only matters for FM
+@@ -1968,6 +2054,8 @@ void glue_sched_frame_begin(void)
+     s_spin_count        = 0;
+     s_z80poll_last_addr = 0;
+     s_z80poll_streak    = 0;
++    s_fast_poll_addr    = 0;
++    s_fast_poll_count   = 0;
+ }
+ 
+ /* =========================================================================
+@@ -2659,6 +2747,7 @@ int glue_rb_sched_load(const void *src, size_t len)
+     s_irq_cycle_debt            = s.irq_cycle_debt;
+     s_irq_cycle_debt_level      = s.irq_cycle_debt_level;
+     s_budget_cyc_seen           = s.budget_cyc_seen;
++    s_fast_window               = 0;
+ #if SONIC_REVERSE_DEBUG
+     s_game_yielded_break        = s.game_yielded_break;
+ #endif
+diff --git a/runner/main.c b/runner/main.c
+index 78c46a6..54ff252 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -1430,8 +1430,10 @@ static uint64_t sram_content_hash(void)
+ {
+     const unsigned char *buf = sram_buf();
+     size_t n = sram_size();
+-    uint64_t h = 0xCBF29CE484222325ULL;  /* FNV-1a-64, as in [FBHASH] */
+-    for (size_t i = 0; i < n; i++) { h ^= buf[i]; h *= 0x100000001B3ULL; }
++    uint64_t h = 0xCBF29CE484222325ULL, w;  /* FNV-1a-64 by words: every guest frame pays for it */
++    size_t i = 0;
++    for (; i + sizeof w <= n; i += sizeof w) { memcpy(&w, buf + i, sizeof w); h ^= w; h *= 0x100000001B3ULL; h ^= h >> 32; }
++    for (; i < n; i++) { h ^= buf[i]; h *= 0x100000001B3ULL; }
+     return h;
+ }
+ 
+@@ -3578,10 +3580,11 @@ session_begin:;
+     int turbo   = start_turbo;   /* F5 toggles turbo (uncapped frame rate, no audio) */
+     /* Analog fast-forward (right trigger): guest frames per presented frame. */
+     double ff_speed = 1.0, ff_acc = 0.0;
+-    int    ff_active = 0, ff_unlimited = 0, ff_show = 1;
++    int    ff_active = 0, ff_unlimited = 0, ff_show = 1, ff_max_set = 0;
+     Uint64 ff_shown_at = 0, sound_at = 0;
+     double ff_max = 128.0;
+     { const char *e = getenv("GENESIS_FF_MAX");
++      ff_max_set = e != NULL;
+       if (e && atof(e) >= 1.0) ff_max = atof(e); }
+     uint32_t prev_overlay_pad = 0;
+     genesis_local_states_configure(*s_data_dir?s_data_dir:s_exe_dir, g_app_config.rewind_enabled &&
+@@ -3852,7 +3855,7 @@ session_begin:;
+             if (genesis_netplay_active()) ff_speed = 1.0;
+ #endif
+             ff_active = ff_speed > 1.05;
+-            ff_unlimited = ff_active && g_game_ff_request >= GAME_FF_UNLIMITED && !getenv("GENESIS_FF_MAX");
++            ff_unlimited = ff_active && g_game_ff_request >= GAME_FF_UNLIMITED && !ff_max_set;
+             /* The speed fell (e.g. 128x -> 2x): the frames counted towards the old
+              * speed are no backlog for the new one, or every frame would be presented
+              * – normal speed – until ff_acc had run down. */
+-- 
+2.56.1.windows.2
+

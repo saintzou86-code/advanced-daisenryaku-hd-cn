@@ -1,0 +1,27 @@
+From 2019619482430883c49156fe8886ea20bc1e29ca Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 18:07:53 -0800
+Subject: [PATCH] Unlimited fast-forward shows five pictures a second
+
+---
+ runner/main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/runner/main.c b/runner/main.c
+index 1d66b1d..117e5a6 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -3859,8 +3859,8 @@ session_begin:;
+              * – normal speed – until ff_acc had run down. */
+             if (ff_active && ff_acc >= ff_speed) ff_acc = ff_speed - 1.0; }
+           Uint64 now = SDL_GetPerformanceCounter(), tick = (Uint64)((double)perf_frequency / target_fps);
+-          /* Unlimited: ten pictures a second, each costs several game frames. */
+-          ff_show = !ff_active || (ff_unlimited ? now - ff_shown_at >= 6 * tick : ff_acc + 1.0 >= ff_speed);
++          /* Unlimited: five pictures a second, each costs several game frames. */
++          ff_show = !ff_active || (ff_unlimited ? now - ff_shown_at >= 12 * tick : ff_acc + 1.0 >= ff_speed);
+           if (ff_show) ff_shown_at = now;
+           /* HD frame only for frames that will be presented. */
+           g_hd_frame_request = s_hd_on && !benchmark_frames && ff_show;
+-- 
+2.56.1.windows.2
+
