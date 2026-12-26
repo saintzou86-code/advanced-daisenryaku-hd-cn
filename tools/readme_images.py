@@ -1,6 +1,6 @@
 """The pictures of README.md, taken from the running game (docs/images, JPEG, 1280 pixels wide).
 
-    python tools/readme_images.py [--out docs/images]      needs the build of tools/build.ps1
+    python tools/readme_images.py [--out docs/images] [--only title]      needs the build of tools/build.ps1
 
 The Esc menu is opened with the virtual controller of tools/test_pad.py; the game writes its page to a file (AD_MENU_SHOT), which is
 laid over the map here as the game does on the screen.
@@ -34,10 +34,16 @@ def save(im, out, name):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "images")
+    ap.add_argument("--only", choices=["title"], help="only the title menu")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
+        with session(boot=[("START", 120)]) as g:
+            g.wait(max(0, 820 - g.frame()))
+            save(keep(g, folder, "title"), args.out, "title")
+        if args.only:
+            return
         pad = Pad(folder / "pad.txt")
         env = {"AD_MENU_SHOT": str(folder / "page"), "AD_TEST_PAD": str(pad.path), **VIRTUAL}
         with session(start="8", turbo=False, env=env) as g:

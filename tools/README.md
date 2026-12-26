@@ -288,13 +288,18 @@ More steps: `Z:name` dumps the 8 KiB Z80 RAM (sound driver), `ZS` prints the Z80
 - `zh_screens.py [--lang CODE] [--only NAME ...]`: HD screenshots of every kind of screen and a contact sheet.
 - `hd/hantext.py`: Chinese names and labels of the 8x8 font for the art file (`docs/notes/hd-art.md`, "Chinese names and labels").
 - `hd/build_art.py`: full-colour art to `build/hd/art.bin` (Pillow, NumPy); vehicles are drawn in `hd/vehicles.py`.
-  `--text` = only the lettering of a finished art file.
+  `--text` = only the lettering of a finished art file, `--sea` = only ships, sea and smoke.
   `--legacy` = without the painted style.
 - `hd/style.py` and `hd/style_icons.py`, `style_battle.py`, `style_map.py`, `style_fields.py`: the painted style (`docs/notes/hd-art.md`, "Style").
 - `hd/try_style.py --parts PART ... --out FILE`: applies single parts of the style to `build/hd/art-legacy.bin`.
 - `hd_session.py`: Python module, an isolated windowless game that starts in a scenario (`docs/notes/hd-art.md`).
 - `hd/raised.py`: the half and fully raised barrels of the guns, called by `hd/build_art.py` (`docs/notes/hd-art.md`, "Raised barrels").
-- `test_hangar.py [name ...]`: the hangar; `large` fills it with 250 units (long list, saves, save state). `test_rewards.py`: rewards for campaign maps.
+- `hd/ships.py [--only 674 ...]`: the nine ships as solids (`hd/render3d.py`), `hd/seas.py`: the sea, `hd/smoke.py FILE.png`: smoke and thrown-up water; pictures to
+  look at, called by `hd/build_art.py` (`docs/notes/hd-art.md`, "Ships").
+- `sea_sheets.py --out DIR [--build FOLDER --art FILE] [FIGHT ...]`: sea battles of every ship and weather, original and HD side by side.
+- `hd/titlecard.py`: the card above the title menu for the art file; `--sheet FILE.png` shows the designs that were compared. `test_titlecard.py
+  [--old BUILD_FOLDER]`: the card in every language and on every row, where it must not be, mouse, RAM (`docs/notes/menu.md`, "Title card").
+- `test_hangar.py [name ...]`: the hangar; `large` fills it with 250 units (long list, saves, save state). `test_rewards.py`: rewards for campaign maps, won at once by `AD_CHEAT=1` (`docs/notes/campaign.md`).
 - `test_zoc.py [name ...]`: zones of control of aircraft; the shown reach against a flood of its own, moves, fog, march, the computer, the Esc menu row (opens a window).
 - `test_raise.py [case ...] [--out DIR]`: real distant shots; poses, step by step, and the flash at the raised mouth.
 - `test_minimap.py`: the minimap: fog of war, RAM, mouse; `same OTHER` compares `AD_MINIMAP=0` with the build in `build/OTHER`.

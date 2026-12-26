@@ -1,7 +1,9 @@
-大战略：德意志闪电战 高清中文版
+大战略 非官方高清重制版
 Advanced Daisenryaku HD CN    版本 @VERSION@（程序 @BUILD@）
 
-这是非官方的修改版，免费，禁止商用。它基于 hexporter 的移植项目和 Matthew Stanley 的
+这是《大战略：德意志闪电战》（1991 年，Mega Drive）的非官方重制版，免费，禁止商用。
+转载请保留作者署名；如果你是花钱买的，请退款。
+它基于 hexporter 的移植项目和 Matthew Stanley 的
 segagenesisrecomp，与二者以及 SEGA、SystemSoft 均无关系。
 需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。
 
@@ -101,7 +103,9 @@ Esc 菜单在所有语言下都是中文。
 ----------
 本程序按 PolyForm Noncommercial License 1.0.0 发布：可以免费使用、修改和分享，不得出售。
 全文见 LICENSE.txt，来源和第三方组件见 NOTICE.txt，各组件的许可全文在 licenses 文件夹。
-中文译文是根据日文原文自行翻译的。部分美术由图像生成模型制作。
+中文译文由 Claude Opus 5.6 根据日文原文翻译并校对，没有使用其他汉化版的内容。
+美术：战斗背景、地形以及部分单位和人物，先由图像生成模型画出草稿，再经过多次手工调整；其余
+单位由代码绘制。
 游戏的商标和版权属于各自的权利人。
 
 源码、更新和问题反馈：

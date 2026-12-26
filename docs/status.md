@@ -1,9 +1,9 @@
 # Status
 
-What the port does as of 24.12.2026. Details are in `notes/` (index: `notes/README.md`).
+What the port does as of 25.12.2026. Details are in `notes/` (index: `notes/README.md`).
 
-This is **Advanced Daisenryaku HD CN**, a fork of hexporter's advanced-daisenryaku (state 0.1.2, commit `a27203d`) with its own
-name, version (0.1.0), data folder and issues. Only the Windows version is built and published.
+This is **大战略 非官方高清重制版** (files, folders and the English name: **Advanced Daisenryaku HD CN**), a fork of hexporter's advanced-daisenryaku (state 0.1.2, commit `a27203d`) with its own
+name, version (0.1.1), data folder and issues. Only the Windows version is built and published.
 
 The [HD design principles](../design/hd-design-principles.md) define review criteria for map and battle graphics, not implemented features.
 The [battle art skill](../skill/battle-art/SKILL.md) covers vehicle references, composition, lighting and revision checks for HD studies.
@@ -12,9 +12,11 @@ The [battle art skill](../skill/battle-art/SKILL.md) covers vehicle references, 
 
 - **Simplified Chinese** (`translation/zh`): all 16x16 texts, briefings and result texts in the ROM, names and labels of
   the 8x8 font drawn by the program in the HD picture (`translation-rom.md`, "Chinese"; `hd-art.md`). `tools/zh_screens.py` shows every screen.
+- **Title card:** a label of our own above the title menu: name, terms, credits, version (`notes/menu.md`, "Title card").
 - **One command on Windows:** `tools\build.ps1` makes the ROM, the HD pack, the art file and the program from the Japanese ROM (`windows.md`).
 - **Full-colour HD art** (`play-hd.bat`, F10): all terrain, menus, the strategic map and
-  battles with every backdrop, all 690 units in one painted style (`notes/hd-art.md`).
+  battles with every backdrop, all 690 units in one painted style (`notes/hd-art.md`). Sea battles have ships seen from the bow quarter that train
+  their turrets, a sea for fair weather, storm and ice, coast and harbour ("Ships" there).
 - [Windows battle preview](../tools/README.md#battlepy--standalone-windows-battle-preview):
   all 690 JP unit records, terrain and weather, using scenario 0 for initialization; `battle-hd.bat` is the
   same with the HD art.
@@ -60,7 +62,7 @@ The [battle art skill](../skill/battle-art/SKILL.md) covers vehicle references, 
   Record menu row "Restart" begins the map in play again from its start, without a save slot
   (`campaign.md`).
 - **Windows port (x64):** MSVC; `tools\build.ps1`, or `tools\win build|run --rom tr` in Git Bash. Plays on Windows 11.
-- **Windows package:** `tools\package.ps1` makes `AD-HD-CN-v0.1.0-windows-x64.zip` (184 MB) with the launcher
+- **Windows package:** `tools\package.ps1` makes `AD-HD-CN-v0.1.1-windows-x64.zip` (191 MB) with the launcher
   `Advanced Daisenryaku HD CN.exe`: messages in Chinese, the ROM patched on the player's PC, data in `%APPDATA%\Advanced Daisenryaku
   HD CN`, first start in Chinese, 16:9 and HD. It checks itself (`windows.md`, "Windows version for players"). Not signed.
 - **Mac app:** upstream's scripts under this fork's name (`release.md`); not built or tried here.

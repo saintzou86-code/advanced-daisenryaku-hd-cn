@@ -80,7 +80,7 @@ def main():
         assert ok, ctypes.get_last_error()
         try:
             box, said = dialog(desktop, "E0D5E18A")
-            assert "大战略：德意志闪电战 高清中文版" in said and "自备日版卡带的 ROM" in said, said
+            assert "大战略 非官方高清重制版" in said and "自备日版卡带的 ROM" in said, said
             print("first question ok:", said.replace("\n", " | "))
             U.PostMessageW(box, WM_COMMAND, IDOK, 0)
             for file, again in ((wrong, True), (args.rom.resolve(), False)):

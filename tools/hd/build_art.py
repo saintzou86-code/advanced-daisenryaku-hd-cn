@@ -3,6 +3,7 @@
 
     python tools/hd/build_art.py [--preview PNG]      needs Pillow and NumPy; about 8 minutes
     python tools/hd/build_art.py --text               only the lettering in an art file that exists: seconds
+    python tools/hd/build_art.py --sea                only the ships and the sea in one: a minute or three
 
 Sources: art/hd/*.png (made for this project, no ROM data) and tools/hd/vehicles.py. Sprites are
 written at the sizes the game shows them, so the program only copies them. Format (little endian):
@@ -26,7 +27,11 @@ import hantext
 import helmets
 import places
 import raised
+import seas
+import ships
+import smoke
 import style
+import titlecard
 import units
 import vehicles
 from vehicles import ART
@@ -344,6 +349,16 @@ def battle_art():
         put(name, im)
 
 
+def sea_art():
+    """Ships, seas and their smoke and water (ships.py, seas.py, smoke.py), over the finished pictures: these are not styled again."""
+    images.update(seas.build(images["bg_sea"], images["bg_port"]))
+    for name, data, small in ships.every():
+        images[name] = ships.as_image(data)
+        if name[4:7].isdigit() and name.endswith("_0") and "t" not in name:
+            images[f"u{name[4:7]}_r0_0"] = small              # tells the program that there is one
+    images.update(smoke.pictures())
+
+
 # ---- title and credits of the intro ----
 
 # Boxes of the original characters on the 320x224 screen: x, y, width, height, slant.
@@ -416,16 +431,16 @@ def menu_letters():
 
 
 def lettering():
-    """Everything set from a font: the port's menu, the names of translation/zh."""
+    """Everything set from a font: the port's menu, the names of translation/zh, the card of the title menu."""
     menu_letters()
-    for name, im in hantext.tables().items():
+    for name, im in (*hantext.tables().items(), *titlecard.tables().items()):
         put(name, im)
 
 
 def replace_lettering(path):
     import try_style
     images.update({name: im for name, im in try_style.read(path).items()
-                   if not re.fullmatch(r"g[0-9A-F]{4}|zh_\w+", name)})
+                   if not re.fullmatch(r"g[0-9A-F]{4}|zh_\w+|titlecard|tc_.", name)})
     lettering()
     write(path)
 
@@ -449,7 +464,7 @@ def preview(path):
     sheet = Image.new("RGB", (1660, 1700), (96, 122, 50))
     x = y = row = 0
     for name, im in images.items():
-        if (name[0] == "g" and len(name) == 5) or name.startswith("zh_"):
+        if (name[0] == "g" and len(name) == 5) or name.startswith(("zh_", "tc_", "ship", "sea_")):
             continue
         if name.startswith(("bg_", "tex_")):
             im = im.resize((im.width // 4, im.height // 4))
@@ -467,7 +482,14 @@ if __name__ == "__main__":
     ap.add_argument("--preview", type=Path)
     ap.add_argument("--legacy", action="store_true", help="the first style: army colour over the whole unit (for build/legacy)")
     ap.add_argument("--text", action="store_true", help="replace only the lettering of --out")
+    ap.add_argument("--sea", action="store_true", help="replace only the ships and the sea of --out")
     args = ap.parse_args()
+    if args.sea:
+        import try_style
+        images.update(try_style.read(args.out))
+        sea_art()
+        write(args.out)
+        sys.exit()
     if args.text:
         replace_lettering(args.out)
         sys.exit()
@@ -478,6 +500,7 @@ if __name__ == "__main__":
     battle_art()
     if not args.legacy:
         style.apply(images, load)
+        sea_art()
     intro_art()
     lettering()
     write(args.out)

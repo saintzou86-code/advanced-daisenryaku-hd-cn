@@ -275,11 +275,18 @@ static int battle_army(unsigned rec)
     return g_ram[(p & 0xFFFFu) + 0x0Fu] & 7;
 }
 /* Mean screen x of the objects of a side ($40-byte records from base, x + 128 as the high word at
- * +$10), or -1000 when the side has none. */
+ * +$10), or -1000 when the side has none. Small ships use only the first few objects and leave the rest anywhere:
+ * a ship stands where its first one is (class of a type: $02B1F2, 34 bytes, +22; 37-41 ships). */
 #define BATTLE_OBJECTS 10
-static int side_x(unsigned base)
+static int side_x(unsigned base, unsigned rec)
 {
-    int sum = 0, n = 0;
+    int sum = 0, n = 0, ship = 0;
+    uint32_t p = be32(rec + 8);
+    if (p >= 0xFFFFB000u && p < 0xFFFFC800u) {
+        unsigned type = (unsigned)g_ram[(p & 0xFFFFu) + 2u] << 8 | g_ram[(p & 0xFFFFu) + 3u];
+        unsigned kind = type < 690 ? g_rom[0x02B1F2u + 34u * type + 22u] : 0;
+        ship = kind >= 37 && kind <= 41;
+    }
     for (unsigned i = 0; i < BATTLE_OBJECTS; i++) {
         const uint8_t *o = &g_ram[base + i * 0x40u];
         int used = 0;
@@ -287,6 +294,7 @@ static int side_x(unsigned base)
         if (!used) continue;
         sum += (int16_t)(o[0x10] << 8 | o[0x11]) - 128;
         n++;
+        if (ship) break;
     }
     return n ? sum / n : -1000;
 }
@@ -325,7 +333,7 @@ static void frame_state(const GVDP *v)
         if (!in_battle) {
             int a = battle_army(RAM_BATTLE_A), d = battle_army(RAM_BATTLE_D);
             if (ad_battle_bombing()) a = d = g_ram[RAM_ARMY] & 7;   /* the records are those of the last fight */
-            int ax = side_x(RAM_OBJECTS_A), dx = side_x(RAM_OBJECTS_D);
+            int ax = side_x(RAM_OBJECTS_A, RAM_BATTLE_A), dx = side_x(RAM_OBJECTS_D, RAM_BATTLE_D);
             if (a >= 0 && d >= 0 && (ax > -1000 || dx > -1000)) {
                 int a_left = ax > -1000 && dx > -1000 ? ax < dx
                            : ax > -1000 ? ax < 160 : dx >= 160;

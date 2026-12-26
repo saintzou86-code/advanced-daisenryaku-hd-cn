@@ -1,6 +1,6 @@
 # Notices
 
-Advanced Daisenryaku HD CN is an unofficial, modified version of
+大战略 非官方高清重制版 (Advanced Daisenryaku HD CN) is an unofficial, modified version of
 [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku) by hexporter. It is not affiliated with or endorsed by
 hexporter, Matthew Stanley, SEGA or SystemSoft.
 
@@ -19,7 +19,8 @@ Source: <https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn>
 
 ## Changes made in this fork
 
-Full-colour HD art and its renderer, Simplified Chinese translation and fonts, minimap, mouse, Esc menu, save states, the optional
+Full-colour HD art and its renderer, Simplified Chinese translation (translated and proofread by Claude Opus 5.6 from the Japanese
+original) and fonts, the card on the title menu, minimap, mouse, Esc menu, save states, the optional
 rules, framework patches 0016 to 0023, build and packaging on Windows.
 
 ## segagenesisrecomp
@@ -57,8 +58,8 @@ The program, the ROM patch and the art hold pictures of letters, not the font fi
 
 ## Art
 
-The battle backdrops, the terrain and part of the units and figures were made with an image model (OpenAI, through GitHub Copilot)
-and processed by the tools in `tools/hd`. The other units are drawn by code (`tools/hd/drawn*.py`), after historical photographs and side
+The battle backdrops, the terrain and part of the units and figures were drafted with an image model (OpenAI, through GitHub Copilot),
+adjusted by hand many times and processed by the tools in `tools/hd`. The other units are drawn by code (`tools/hd/drawn*.py`), after historical photographs and side
 views. None of those photographs or drawings is included.
 
 ## The game

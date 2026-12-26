@@ -12,8 +12,9 @@ BEGIN
     BEGIN
         BLOCK "080404B0"
         BEGIN
-            VALUE "ProductName", L"Advanced Daisenryaku HD CN"
-            VALUE "FileDescription", L"大战略：德意志闪电战 高清中文版"
+            VALUE "ProductName", L"大战略 非官方高清重制版"
+            VALUE "FileDescription", L"大战略 非官方高清重制版"
+            VALUE "InternalName", L"Advanced Daisenryaku HD CN"
             VALUE "ProductVersion", AD_VERSION
             VALUE "FileVersion", AD_VERSION
             VALUE "LegalCopyright", L"See LICENSE and NOTICE.txt"

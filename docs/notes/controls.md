@@ -83,7 +83,8 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.
   - **Long lists:** the game's list engine has bytes for rows and offsets, its rows at `$FFE420` (14 bytes) run into the
     entries at `$FFEC00`, and `$FFF000` on is its drawing buffer. Above 64 units the list is therefore a window of 64
     entries, sorted by class and type as `$01087E` does, that moves along under the cursor (hooks `$007E56`, `$007E74`):
-    only the entries at `$FFEC04` change. It goes round at both ends; left and right turn a page; "No" counts the rows.
+    only the entries at `$FFEC04` change. It goes round at both ends; left and right turn a page; "No" counts the rows. The game has room for two digits;
+    `$010964` writes the third over the frame and puts the frame back when a shorter number follows.
   - **Text:** 16x16 glyphs of its own (from 30000, `$2FA600`, two per word) at the size of the other rows (`ad_words.h`,
     made by `tools/hdpack.py words`); the HD pack has their 4x drawings.
 - **Unit limit** (`limit_field_only`, default off): the limit is the army's number of unit records (`+8` of the army

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 # The version of this fork (Advanced Daisenryaku HD CN), counted apart from upstream's.
-project(AdvancedDaisenryakuRecomp VERSION 0.1.0 LANGUAGES C CXX)
+project(AdvancedDaisenryakuRecomp VERSION 0.1.1 LANGUAGES C CXX)
 
 # Native port of Advanced Daisenryaku via segagenesisrecomp.
 # Template: RocketKnightAdventuresRecomp/CMakeLists.txt (without launcher UI, widescreen, release packaging).
@@ -73,11 +73,12 @@ genesisrecomp_add_generated_sources(GENERATED_SOURCES ad "${GAME_DIR}" "ad-${AD_
 genesisrecomp_runner_sources(RUNNER_SOURCES
     TRACE "${GEN_ENABLE_TRACE}" REVERSE_DEBUG "${SONIC_REVERSE_DEBUG}")
 
-add_executable(ADRecomp ${RUNNER_SOURCES} ${GENERATED_SOURCES} "${GAME_DIR}/ad_spec.c" "${GAME_DIR}/ad_mapzoom.c" "${GAME_DIR}/ad_record.c" "${GAME_DIR}/ad_lang.c" "${GAME_DIR}/ad_frame.c" "${GAME_DIR}/ad_restart.c" "${GAME_DIR}/ad_mouse.c" "${GAME_DIR}/ad_hd.c" "${GAME_DIR}/ad_quick.c" "${GAME_DIR}/ad_pool.c" "${GAME_DIR}/ad_menu.c" "${GAME_DIR}/ad_ground.c" "${GAME_DIR}/ad_minimap.c" "${GAME_DIR}/ad_extra.c")
+add_executable(ADRecomp ${RUNNER_SOURCES} ${GENERATED_SOURCES} "${GAME_DIR}/ad_spec.c" "${GAME_DIR}/ad_mapzoom.c" "${GAME_DIR}/ad_record.c" "${GAME_DIR}/ad_lang.c" "${GAME_DIR}/ad_frame.c" "${GAME_DIR}/ad_restart.c" "${GAME_DIR}/ad_mouse.c" "${GAME_DIR}/ad_hd.c" "${GAME_DIR}/ad_sea.c" "${GAME_DIR}/ad_quick.c" "${GAME_DIR}/ad_pool.c" "${GAME_DIR}/ad_menu.c" "${GAME_DIR}/ad_ground.c" "${GAME_DIR}/ad_minimap.c" "${GAME_DIR}/ad_extra.c")
 add_dependencies(ADRecomp ${GENERATED_SOURCES_TARGET})
 target_compile_definitions(ADRecomp PRIVATE
     INCLUDE_GENERATED_CODE=1 ENABLE_RECOMPILED_CODE=1 OWN_BACKEND=1
     DEFAULT_DEBUG_PORT=4392
+    AD_VERSION="${PROJECT_VERSION}"
     AD_ROM_CRC32=${AD_ROM_CRC32}u
     AD_ROM_SIZE=${AD_ROM_SIZE}u
     AD_ROM_VARIANT_EN=$<STREQUAL:${AD_ROM_VARIANT},en>

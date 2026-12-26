@@ -45,6 +45,20 @@ and the record's Text is replaced (for QUIT GAME the quit event is sent), and th
 flipped beforehand (its `eori` restores it) and the two SRAM bytes are put back at its exits
 (`$005FF2`, `$006000`). jp/en have no strings and keep four rows.
 
+## Title card (HD art only)
+
+A label in the manner of a cartridge of about 1990, our own design, stands above the menu: HD pixels (80, 12), 1120 x 284; the
+menu's first row begins at line 80 (HD 320). It carries the name, the terms (free, not for sale, keep the credits), the credits
+and the version.
+
+- **Picture:** `tools/hd/titlecard.py` -> `titlecard` in the art file (`build_art.py --text` renews it in seconds). The program sets the
+  version (`AD_VERSION`, from `recomp/CMakeLists.txt`) behind "VER" with `tc_0` ... `tc_.` (`load_card` in `ad_hd.c`).
+- **When:** `title_menu_up`: `$FFE420` holds the title menu's first record, and every row's string stands on plane A from cell (16, 10) on,
+  compared by the font's glyphs, so in every language. The table alone is not enough: it stays in RAM. Without `$FFCC10`, because that
+  is set after Record -> Quit.
+- The game cuts to this menu and away from it without a palette fade; the card uses the fade tables all the same.
+- `tools/test_titlecard.py` checks it; RAM and all pixels outside the card equal a build without it.
+
 ## System settings screen `$012476` (System menu → System)
 
 Table `$01250A`, copied by `$0124E8`. Draw handler: `jsr $8166` (label, a0 = Text), then the

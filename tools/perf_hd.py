@@ -1,6 +1,6 @@
 """Per-frame times of the HD build: median, 99 %, worst (docs/notes/hd-art.md, "Speed").
 
-    python tools/perf_hd.py [--scenario N ...]
+    python tools/perf_hd.py [--scenario N ...] [--sea]
 
 Paced like in play, without a window: `machine` is the game plus the HD picture, the part that has
 to fit into 16.7 ms.
@@ -35,8 +35,14 @@ def measure(g, name, action):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenario", type=int, nargs="*", default=[0, 9])
+    ap.add_argument("--sea", action="store_true", help="only sea battles")
     args = ap.parse_args()
-    for n in args.scenario:
+    for a, d, terrain, slot in ((674, 673, 34, 0), (671, 673, 34, 1), (184, 674, 34, 1)) if args.sea else ():
+        with session(turbo=False) as g:
+            h.begin(g, a, d, terrain, h.battle.catalog()[a].weapons[slot])
+            g.wait(20)
+            measure(g, f"{a} against {d}", lambda: g.wait(400))
+    for n in () if args.sea else args.scenario:
         with session(turbo=False, start=str(n)) as g:
             print(f"scenario {n}")
             measure(g, "map, idle", lambda: g.wait(300))

@@ -30,7 +30,7 @@
 #include <sys/stat.h>
 
 #define APP_NAME   "Advanced Daisenryaku HD CN"
-#define APP_TITLE  L"大战略：德意志闪电战 高清中文版"
+#define APP_TITLE  L"大战略 非官方高清重制版"
 #define ROM_NAME   "ad-tr.md"          /* the save game is named after it: ad-tr.srm */
 #define ROM_WANTED "Advanced Daisenryaku - Deutsch Dengeki Sakusen (Japan) (Rev A)"
 

@@ -11,6 +11,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from PIL import Image
+
 import battle
 import compare_runs
 import hd_battle as h
@@ -468,6 +470,14 @@ def selected(g):
     return int.from_bytes(unit[2:4], "big"), unit[14]
 
 
+def picture(g, folder):
+    g.wait(60)
+    path = Path(folder) / "list.png"
+    g.shot(path)
+    with Image.open(path) as im:
+        return im.convert("RGB").tobytes()
+
+
 def step(g, button):
     """One press that the list has answered: it is slow to look at the pad while it draws."""
     was = selected(g)
@@ -505,6 +515,7 @@ def large():
             pick(g, DEPLOY, 200)
             want = sorted(((p[0] << 2 | p[1] >> 6, p[3]) for p in all_units), key=lambda u: (rom[0x2B1F2 + 34 * u[0] + 22], u))
             seen = []
+            start = picture(g, folder)
             for n in range(ROOM):
                 seen.append(selected(g))
                 if n in (0, 125, ROOM - 1):
@@ -512,6 +523,8 @@ def large():
                 step(g, "DOWN")
             assert [u[0] for u in seen] == [u[0] for u in want] and sorted(seen) == sorted(want), "the list skips or repeats units"
             assert selected(g) == seen[0], "no way round at the end"
+            assert picture(g, folder) == start, "something of the three-digit numbers stays on the screen"
+            shot(g, "large-again")
             assert step(g, "UP") == seen[-1], "no way round at the start"
             for _ in range(60):
                 step(g, "UP")
@@ -525,6 +538,14 @@ def large():
                 step(g, "RIGHT")
                 pages += 1
                 assert pages < 60, "right does not reach the end"
+            for _ in range(4):
+                step(g, "LEFT")
+                turned = picture(g, folder)
+                step(g, "UP")
+                step(g, "DOWN")
+                assert picture(g, folder) == turned, "a number is short after a page"
+            while selected(g) != seen[-1]:
+                step(g, "RIGHT")
             for _ in range(99):
                 step(g, "UP")
             chosen = selected(g)

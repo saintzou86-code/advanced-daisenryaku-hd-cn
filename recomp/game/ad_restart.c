@@ -20,6 +20,8 @@
 #include "ad_extra.h"
 #include "genesis_runtime.h"
 
+#include <SDL2/SDL.h>
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -158,6 +160,42 @@ static void restore(void)
     ad_hangar_in(s_cur.more);
     g_ram[0xCDAA] = g_ram[0xCDAB] = 0;     /* weather shown, derived by $008EBA: the loader clears it */
     fprintf(stderr, "[ADS] Restart: map %u from its start\n", s_cur.map);
+}
+
+/* For tests: with AD_CHEAT=1 the map can be won at once, in the player's map loop ($008828). F2 is a great victory,
+ * F1 a normal one; or the first letter (g, n) of a file "win" in the data folder. The enemies but one are struck
+ * out, and the game's own $00B616 beats the last one: from there on all is the real way of a victory.
+ * 1 = stack reset into $00B616. */
+int ad_cheat_win(void)
+{
+    static int on = -1, held;
+    char path[1024];
+    int how = 0, enemy = -1, me = 0;
+    if (on < 0) { const char *e = getenv("AD_CHEAT"); on = e && *e == '1'; }
+    if (!on) return 0;
+    const uint8_t *keys = SDL_GetKeyboardState(NULL);
+    if (!keys[SDL_SCANCODE_F1] && !keys[SDL_SCANCODE_F2]) held = 0;
+    else if (!held) { held = 1; how = keys[SDL_SCANCODE_F1] ? 'n' : 'g'; }
+    const char *dir = getenv("GENESIS_USER_DIR");
+    snprintf(path, sizeof path, "%s/win", dir && *dir ? dir : ".");
+    FILE *f = fopen(path, "rb");
+    if (f) { how = fgetc(f); fclose(f); remove(path); }
+    if (how != 'g' && how != 'n') return 0;
+    while (me < 8 && g_ram[0xC809 + 32 * me] != 1) me++;
+    if (me == 8 || g_ram[0xCDE6]) return 0;                    /* the demo has no player */
+    for (int i = 0; i < 8; i++) {
+        uint8_t *army = &g_ram[0xC800 + 32 * i];
+        if (!army[9] || g_ram[0xC80B + 32 * me] >> i & 1) continue;
+        if (enemy >= 0) army[9] = 0; else enemy = i;
+    }
+    if (enemy < 0) return 0;
+    if (how == 'n') g_ram[0xCC2F] = 0; else if (!g_ram[0xCC2F]) g_ram[0xCC2F] = 1;
+    g_ram[0xCDBB] = (uint8_t)enemy;
+    g_ram[0xCC17] = 0xFF;                                      /* the towns become nobody's, as after "Give up" */
+    g_cpu.A[7] = (uint32_t)g_ram[0xCDA6] << 24 | (uint32_t)g_ram[0xCDA7] << 16 |
+                 (uint32_t)g_ram[0xCDA8] << 8 | g_ram[0xCDA9];
+    fprintf(stderr, "[ADS] Cheat: map %u won, %s victory\n", g_ram[0xCC37], how == 'n' ? "normal" : "great");
+    return 1;
 }
 
 /* Called for the hook sites below (ad_spec.c). 0 = go on, 2 = stack reset into $0085D4. */

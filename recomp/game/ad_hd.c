@@ -23,6 +23,7 @@
 #include "ad_minimap.h"
 #include "ad_hd.h"
 #include "ad_menu.h"
+#include "ad_sea.h"
 #include "genesis_machine.h"
 
 #include <SDL2/SDL.h>
@@ -478,8 +479,9 @@ typedef struct {
     int last_x[OBJECTS], seen[OBJECTS], dying[OBJECTS];
     const Image *laid[OBJECTS];                 /* the raised barrel shown last, NULL = at rest */
     struct { int x, y; unsigned tile; } part[40];       /* whole units: their sprites at the start */
-    int parts, age_all, up, gone, hit;
+    int parts, age_all, up, hit;
     float hit_x, hit_y;
+    int ship, rest, shift;                      /* drawn by ad_sea.c; x of its first object at rest; HD pixels the camera has left it behind */
 } Side;
 static int  s_ticks;                            /* V-ints since the last HD frame */
 static Side s_side[2];                          /* 0 attacker ($FFD100), 1 defender ($FFD380) */
@@ -510,9 +512,10 @@ static const Image *backdrop(unsigned name, unsigned place)
 /* ---- season and weather of the battlefield ----
  * $FFCDAB 0 dry, 1-2 mud, 3-5 snow (5: ice on the water); $FFCDAA 0-1 fair, 2 rain, 3 storm clouds,
  * 4 snow, 5 heavy snow. The alpha of a backdrop says what a pixel is (tools/hd/grounds.py). */
-enum { B_SKY = 255, B_FAR = 254, B_GROUND = 253, B_WATER = 252 };
+enum { B_SKY = 255, B_FAR = 254, B_GROUND = 253, B_WATER = 252, B_ICE = 251 };
 enum { FAIR = 1, RAIN, STORM, SNOWFALL, BLIZZARD };
 static int s_weather;
+static uint32_t s_sea_haze;                     /* the open sea's horizon in bad weather: as the sky above it, 0 = none */
 static const uint16_t s_weather_tint[6][3] = { { 256, 256, 256 }, { 256, 256, 256 }, { 206, 212, 226 }, { 158, 166, 186 }, { 236, 242, 252 }, { 228, 236, 250 } };
 
 static float unit_range(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -549,7 +552,7 @@ static uint32_t dress(uint32_t p, int x, int y, int edge, int season, Ground g, 
     float fx = (float)x, fy = (float)y;
     if ((what == B_GROUND || what == B_FAR) && (season == 1 || season == 2) && !paved && g.kind != T_DESERT) {
         p = muddy(p, x, y, edge, what == B_FAR);
-    } else if (season > 2 && what != B_SKY && what != B_WATER && g.kind != T_DESERT) {
+    } else if (season > 2 && what > B_WATER && what != B_SKY && g.kind != T_DESERT) {
         float n = noise(fx * .02f, fy * .07f, 64) * .6f + noise(fx * .11f, fy * .25f, 65) * .4f, t;
         if (what == B_GROUND) t = (paved ? .5f : .78f) + n * .32f - (l < 44 ? .42f : l < 104 ? (float)(104 - l) * .007f : 0);
         else t = ((float)l - 66) / 120 + (n - .5f) * .5f;        /* roofs, tree tops, slopes: the lit faces */
@@ -574,21 +577,78 @@ static uint32_t dress(uint32_t p, int x, int y, int edge, int season, Ground g, 
             int blue = what == B_FAR && b > r + 20 && b > gr + 10;
             p = mix(p, l << 16 | l << 8 | l, blue ? 214 : weather == STORM ? 60 : 84);
             p = light(p, w[0], w[1], w[2]);
+            if ((what == B_WATER || what == B_ICE) && s_sea_haze && y >= 330) p = mix(p, s_sea_haze, (unsigned)(232 * expf((float)(330 - y) * .028f)));
         }
     }
     return p | 0xFF000000u;
 }
 
-typedef struct { const Image *l, *r, *fg; unsigned nl, nr; int season, el, er; } Field;
+typedef struct { const Image *l, *r, *fg; unsigned nl, nr; int season, el, er, coast; } Field;   /* coast: 1 the sea on the left, 2 on the right */
 static int ground_edge(const Image *im)
 {
     for (int i = 0; i < im->w * im->h; i++) if (im->px[i] >> 24 == B_GROUND) return i / im->w;
     return FIELD_H;
 }
+/* Where the sea meets the land of the other half: hills run down to the water, a beach, surf. */
+static uint32_t coast_at(const Field *f, Ground land, int x, int y)
+{
+    const Image *sea = f->coast == 1 ? f->l : f->r, *ground = f->coast == 1 ? f->r : f->l;
+    int edge = f->coast == 1 ? f->er : f->el, top = 330;
+    float k = (float)(y - top) / 398, fx = (float)x, fy = (float)y;
+    if (k < 0) k = 0;
+    float in = f->coast == 1 ? fx : 1279 - fx;                              /* distances from the sea's side */
+    in -= 690 - 84 * powf(k, .75f) + (noise(fy * .045f, 3, 111) - .5f) * (12 + 60 * k) + (noise(fy * .16f, 7, 112) - .5f) * (4 + 16 * k);
+    uint32_t water = dress(sea->px[y * sea->w + x], x, y, FIELD_H, f->season, ad_ground_name(f->coast == 1 ? f->nl : f->nr), s_weather);
+    if (in < -170) return water;
+    float fall = in < 0 ? 1 : 1 - unit_range(in / 210);                     /* hills and trees sink towards the shore */
+    int from = y < top ? y - (int)(fall * fall * (3 - 2 * fall) * 110) : y;
+    if (y < edge + 30) {
+        uint32_t p = from >= 0 ? ground->px[from * ground->w + x] : 0xFF000000u;
+        if (y < top || in > 0) {
+            if (p >> 24 == B_SKY || from < 0 || in < 0) return y < top ? dress(sea->px[y * sea->w + x], x, y, FIELD_H, f->season, land, s_weather) : in < 0 ? water :
+                dress(0xFD000000u | (light(0xFFB9A57Cu, 200 + (unsigned)(60 * noise(fx * .3f, fy * .5f, 113)), 226, 220) & 0xFFFFFFu), x, y, edge, f->season, land, s_weather);
+            if (y >= top || p >> 24 != B_SKY) { if (in > 14 + 40 * k || y < top) return dress(p, x, y, edge, f->season, land, s_weather); }
+        }
+    }
+    float sand = 16 + 92 * k + (noise(fy * .03f, fx * .012f, 114) - .5f) * 40 * k, n = noise(fx * .35f, fy * .5f, 115);
+    int paved = land.kind == T_CITY || land.kind == T_CAPITAL || land.kind == T_PORT;
+    if (in >= 0) {
+        uint32_t p = ground->px[y * ground->w + x];
+        float t = unit_range((sand - in) / (6 + 34 * k) + .5f);
+        unsigned l = 214 + (unsigned)(46 * n);
+        uint32_t beach = light(paved ? 0xFF8C8578u : 0xFFCDB688u, l, l, l);
+        if (in < (10 + 26 * k)) beach = light(beach, 186, 184, 188);        /* wet */
+        p = 0xFD000000u | (mix(p, beach, (unsigned)(256 * t)) & 0xFFFFFFu);
+        p = dress(p, x, y, edge, f->season, land, s_weather);
+        if (in < 3 + 5 * k) p = mix(p, 0xE8F0F2u, s_weather >= RAIN ? 110 : 170);
+        return p;
+    }
+    if (sea->px[(FIELD_H - 1) * sea->w] >> 24 != B_ICE) {
+        float d = -in, wide = 14 + 60 * k, shallow = 1 - unit_range(d / (50 + 120 * k));
+        water = mix(water, s_weather >= RAIN ? 0x5E7C82u : 0x5FA9A8u, (unsigned)(150 * shallow));
+        for (int i = 0; i < 3; i++) {                                       /* lines of surf */
+            float at = (.12f + .42f * (float)i) * wide + (noise(fy * .05f + (float)i * 9, 1, 116) - .5f) * wide * .5f, e = 1 - fabsf(d - at) / (1.8f + 5 * k);
+            if (e > 0) water = mix(water, s_weather >= RAIN ? 0xB9C4C8u : 0xEEF5F6u, (unsigned)(235 * e * (.35f + .65f * noise(fx * .2f, fy * .14f, 117)) * (1 - .25f * (float)i)));
+        }
+    }
+    return water;
+}
+
 static void dress_row(void *ctx, int y)
 {
     const Field *f = ctx;
     Ground gl = ad_ground_name(f->nl), gr = ad_ground_name(f->nr);
+    if (f->coast) {
+        Ground land = f->coast == 1 ? gr : gl;
+        for (int x = 0; x < 320 * Z4; x++) {
+            s_back[y][x] = coast_at(f, land, x, y);
+            if (y < 660) continue;
+            uint32_t q = f->fg && land.kind == T_FOREST && (f->coast == 1 ? x > 760 : x < 520) ? f->fg->px[(y - 660) * f->fg->w + x] : 0;
+            if (q >> 24) q = (q & 0xFF000000u) | (dress((q & 0xFFFFFFu) | (uint32_t)B_FAR << 24, x, y, 0, f->season, land, s_weather) & 0xFFFFFFu);
+            s_front[y - 660][x] = q;
+        }
+        return;
+    }
     for (int x = 0; x < 320 * Z4; x++) {
         float t = ((float)x - 640 + (noise((float)x * .03f, (float)y * .03f, 60) - .5f) * 110) / 70 + .5f;
         unsigned a = t <= 0 ? 0 : t >= 1 ? 256 : (unsigned)(t * 256);
@@ -603,18 +663,19 @@ static void dress_row(void *ctx, int y)
     }
 }
 
-/* Rain and snow over the field: every drop has its own place, depth and speed. */
-static void falling(const Canvas *c, unsigned t)
+/* Rain and snow over the field: every drop has its own place, depth and speed. At sea a storm drives the rain across. */
+static void falling(const Canvas *c, unsigned t, int sea)
 {
-    int snow = s_weather >= SNOWFALL, n = s_weather == RAIN ? 620 : s_weather == SNOWFALL ? 520 : s_weather == BLIZZARD ? 1250 : 0;
+    float lean = s_weather == STORM ? .55f : .16f;
+    int snow = s_weather >= SNOWFALL, n = s_weather == RAIN ? 620 : s_weather == STORM && sea ? 1150 : s_weather == SNOWFALL ? 520 : s_weather == BLIZZARD ? 1250 : 0;
     for (int i = 0; i < n; i++) {
         float near = .35f + .65f * rnd(i, 1, 91), way = (float)t * (snow ? 1.6f + 2.6f * near : 26 * near + 9) + rnd(i, 2, 91) * 900;
         int turn = (int)(way / 900);
         float y = way - (float)turn * 900 - 60, x = rnd(i, turn, 92) * 1500 - 60;
         if (!snow) {
-            x -= y * .16f;
+            x -= (y - (s_weather == STORM ? 364 : 0)) * lean;
             int len = (int)(10 + 26 * near);
-            for (int k = 0; k < len; k++) blend(c, (int)(x - (float)k * .16f), (int)y + k, 0xC4D2E2u, (unsigned)(34 + 84 * near));
+            for (int k = 0; k < len; k++) blend(c, (int)(x - (float)k * lean), (int)y + k, 0xC4D2E2u, (unsigned)(34 + 84 * near));
             if (i < 150) {                      /* splashes on the ground */
                 int age = (int)(t + (unsigned)i * 7u) % 14, sx = (int)(rnd(i, (int)(t + (unsigned)i * 7u) / 14, 93) * 1280), sy = 380 + (int)(rnd(i, (int)(t + (unsigned)i * 7u) / 14, 94) * 340);
                 if (age < 5) for (int k = -age - 1; k <= age + 1; k++) blend(c, sx + k, sy - (age < 3 ? abs(k) / 2 : 0), 0xD6E2EEu, (unsigned)(110 - age * 20));
@@ -656,7 +717,9 @@ int ad_battle_bombing(void)
 #define SHOTS 32
 #define RAM_SHOTS 0xD600u
 enum { S_NONE, S_BULLET, S_CANNON, S_SHELL, S_ROCKET, S_BOMB, S_TORPEDO, S_FLAME, S_FLYBOMB };
-typedef struct { int what, age, side, rank, n, fresh; float x, y, vx, vy, ox, oy, size, tx[28], ty[28]; } Shot;   /* HD pixels; tx, ty: where it was */
+enum { LOST = -2 };
+typedef struct { int what, age, side, rank, n, fresh; float x, y, vx, vy, ox, oy, size, tx[28], ty[28];      /* HD pixels; tx, ty: where it was */
+                 int aimed; float gun, goal, sx, sy, ex, ey; } Shot;       /* 1: from or at a ship, straight from (sx, sy) to (ex, ey) while the game's x goes from gun to goal */
 typedef struct { int what, age; float x, y, f, vx, vy, size; } Blast;
 static Shot s_shot[SHOTS];
 static Blast s_blast[64];
@@ -688,6 +751,38 @@ static const Image *raised(int type, unsigned o)
     return (frame == 1 || frame == 2) && !(code >= 0x16880u && code < 0x16B20u) ? pose(type, (int)(r16(o + 4) & 3u), RAISED + (int)frame) : NULL;
 }
 
+/* ---- ships and the sea (ad_sea.c) ---- */
+static int s_wet[2];                            /* the left, the right half of the field is water */
+static uint8_t s_slot[32];                      /* what a shot's object showed last: 1 a burst, 2 water thrown up, 3 it flew */
+static int side_of(int right) { return s_side[0].left == !right ? 0 : 1; }
+static int ship_at(int right) { return s_side[side_of(right)].ship; }
+
+/* Loads the ships, puts water under them and on every sea hex. Returns where a coast lies between the halves (Field). */
+static int sea_start(unsigned l, unsigned r, const Image **bl, const Image **br)
+{
+    int ice = 0, rough = s_weather == STORM || s_weather == BLIZZARD;
+    for (int h = 0; h < 2; h++) if (ad_ground_name(h ? r : l).kind == T_SEA) ice |= ad_ground_name(h ? r : l).ice;
+    if (*bl == find("bg_sky")) return 0;
+    ad_sea_start(rough && !ice, ice, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
+    memset(s_slot, 0, sizeof s_slot);
+    const Image *open = find("bg_sea");
+    s_sea_haze = open && s_weather >= RAIN ? dress(open->px[322 * open->w + 640], 640, 322, FIELD_H, 0, ad_ground_name(1), s_weather) & 0xFFFFFFu : 0;
+    for (int h = 0; h < 2; h++) {
+        Side *sd = &s_side[side_of(h)];
+        unsigned o = object_base(side_of(h));
+        Ground g = ad_ground_name(h ? r : l);
+        if (sd->type >= 0 && sd->art && unit_kind((unsigned)sd->type) == U_SHIP) {
+            sd->ship = ad_sea_ship(h, (unsigned)sd->type, sd->type == 679 && g_ram[o + 7] == 0x0E);      /* $0E: the submarine's picture for torpedoes */
+            sd->rest = (int)(int16_t)r16(o + 0x10) - 128;           /* a distant fight begins one or two screens away */
+            sd->rest = (sd->rest % 320 + 320) % 320;
+        }
+        s_wet[h] = sd->ship || g.kind == T_SEA;
+        if (s_wet[h]) *(h ? br : bl) = ad_sea_backdrop(g.kind == T_PORT ? SEA_HARBOUR : ice ? SEA_ICE : rough ? SEA_ROUGH : SEA_FAIR);
+    }
+    if (!s_wet[0] && !s_wet[1]) s_sea_haze = 0;
+    return s_wet[0] == s_wet[1] || !(s_side[0].ship || s_side[1].ship) ? 0 : s_wet[0] ? 1 : 2;
+}
+
 static int battle_start(void)
 {
     unsigned rec[2] = { RAM_BATTLE_A, RAM_BATTLE_D };
@@ -711,6 +806,7 @@ static int battle_start(void)
             if (!r32(o)) continue;
             sum += (float)((int16_t)r16(o + 0x10) - 128);
             n++;
+            if (s_side[s].type >= 0 && unit_kind((unsigned)s_side[s].type) == U_SHIP) break;    /* small ships leave the last objects unused, anywhere */
         }
         mean[s] = n ? sum / (float)n : -10000;
     }
@@ -728,7 +824,9 @@ static int battle_start(void)
     }
     if (!bl || !br) return 0;
     s_weather = g_ram[0xCDAA] < 6 ? g_ram[0xCDAA] : 0;
-    Field f = { bl, br, find("fg_forest"), (unsigned)l, (unsigned)r, g_ram[RAM_SEASON] < 6 ? g_ram[RAM_SEASON] : 0, ground_edge(bl), ground_edge(br) };
+    s_sea_haze = 0;
+    int coast = sea_start((unsigned)l, (unsigned)r, &bl, &br);
+    Field f = { bl, br, find("fg_forest"), (unsigned)l, (unsigned)r, g_ram[RAM_SEASON] < 6 ? g_ram[RAM_SEASON] : 0, ground_edge(bl), ground_edge(br), coast };
     ad_parallel(FIELD_H, dress_row, &f);
     s_left_over = 0;
     memset(s_shot, 0, sizeof s_shot);
@@ -795,9 +893,9 @@ static void read_whole(Side *sd, int s)
         else if (is_shot(b)) b->unit = SHOT;
         else { b->unit = EFFECT; hx += b->x + b->w / 2; hy += b->y + b->h / 2; hits++; }
     }
+    if (sd->ship) return;
     if (hits) { sd->hit = sd->hit > 0 ? sd->hit + 1 : 1; sd->hit_x = (float)(hx * Z4) / (float)hits; sd->hit_y = (float)(hy * Z4) / (float)hits; }
     else sd->hit = 0;
-    if (sd->up) sd->gone = 0; else if (sd->parts) sd->gone++;
 }
 
 static void read_sprites(const GVDP *v)
@@ -927,36 +1025,22 @@ static void stand(const Canvas *c, const Image *im, int x, int foot, int flip, u
     place(c, im, x - im->w / 2, foot + 2, flip, alpha, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL, (int)(9 * s), vehicle);
 }
 
-/* Foot line of a whole unit, HD: water line of ships, the near track, the tower's base. */
-static int whole_foot(int type) { return unit_kind((unsigned)type) == U_SHIP ? 640 : type == 625 ? 736 : 606; }
+/* Foot line of a whole unit, HD: the near track, the tower's base. */
 static void draw_whole(const Canvas *c, int s)
 {
     Side *sd = &s_side[s];
+    unsigned o = object_base(s);
+    if (sd->ship) {                             /* +4 of its first object: 1 the turrets turn, 2 they are on the enemy ($016DA4) */
+        unsigned pose_ = r16(o + 4);
+        if (r32(o) && g_ram[o + 8]) ad_sea_draw_ship(c, !sd->left, sd->shift, pose_ == 1 || pose_ == 2 ? (int)pose_ : 0);
+        return;
+    }
     const Image *im = pose(sd->type, 0, 0);
     if (!sd->art || !im) return;
-    int ship = unit_kind((unsigned)sd->type) == U_SHIP, foot = whole_foot(sd->type), x = sd->left ? 24 + im->w / 2 : 1280 - 24 - im->w / 2;
+    int foot = sd->type == 625 ? 736 : 606, x = sd->left ? 24 + im->w / 2 : 1280 - 24 - im->w / 2;
     if (im->w > 616) x = sd->left ? 640 - im->w / 2 - 20 : 640 + im->w / 2 + 20;
-    if (!sd->up && (!ship || sd->gone > 90 || !sd->parts)) return;
-    float swell = ship ? sinf((float)sd->age_all * .035f + (float)s * 2) * 2.2f : 0;
-    int sunk = sd->up ? 0 : sd->gone * im->h / 90;
-    if (!ship) stand(c, im, x, foot, sd->left, 256, 1, 1);
-    else {
-        int left = x - im->w / 2, top = foot - im->h + (int)lrintf(swell) + sunk;
-        for (int j = 0; j < 46; j++) for (int i = 0; i < im->w; i++) {      /* reflection */
-            int row = im->h - 1 - j * 2, col = i + (int)(sinf((float)j * .9f + (float)sd->age_all * .06f) * (1.5f + (float)j * .09f));
-            if (row < 0 || col < 0 || col >= im->w || sunk) continue;
-            uint32_t p = im->px[row * im->w + (sd->left ? im->w - 1 - col : col)];
-            if (p >> 24 > 140) blend(c, left + i, foot + j, light(p, 120, 136, 156), (unsigned)(120 - j * 5 / 2));
-        }
-        Canvas above = { c->px, c->w, foot, c->stride };
-        blit(&above, im, left, top, sd->left, 256, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
-        for (int i = 6; i < im->w - 6; i++) {   /* foam along the water line */
-            float n = noise((float)(i + sd->age_all / 2) * .12f, (float)sd->age_all * .02f, 88);
-            int h = 1 + (int)(n * 4);
-            for (int k = 0; k < h; k++) blend(c, left + i, foot - 1 + k, 0xE4EEF2u, (unsigned)(150 * n) + 40);
-        }
-        if (sunk) puff(c, (float)x, (float)(foot - 40), 90, 0x3C3A38u, 170, (unsigned)s + 5u);
-    }
+    if (!sd->up) return;
+    stand(c, im, x, foot, sd->left, 256, 1, 1);
     if (sd->hit) explosion(c, sd->hit_x, sd->hit_y + 24, 1.25f, (sd->hit / 5) > 5 ? 5 : sd->hit / 5, (unsigned)(s * 7 + 3), 1);
 }
 
@@ -1034,7 +1118,7 @@ static void draw_side(const Canvas *c, int s, int rank)
     }
 }
 
-/* White small sprites are water thrown up and the wakes of torpedoes, coloured ones are shots. */
+/* White small sprites are water thrown up and the wakes of torpedoes; coloured ones are shots. */
 static int is_foam(const GVDP *v, const BSprite *b)
 {
     unsigned sum[3] = { 0, 0, 0 }, n = 0;
@@ -1058,6 +1142,7 @@ static void draw_hits(const Canvas *c)
         const BSprite *b = &s_bspr[k];
         if (b->unit != HIT) continue;
         int ground = !flying || (flying == 1 && b->y + b->h > 84);         /* below the horizon: bombs, not flak */
+        if (ground && ship_at(b->x + b->w / 2 >= 160)) continue;           /* sea_hits */
         float x = ((float)b->x + (float)b->w * .5f) * Z4, y = ((float)b->y + (float)b->h * (ground ? 1 : .5f)) * Z4;
         int at = -1, free_ = 0;
         for (int i = 0; i < 16; i++) {
@@ -1126,6 +1211,106 @@ static void fire(int what, float x, float y, float f, float vx, float vy, float 
     s_blast[at] = (Blast){ what, 0, x, y, f, vx, vy, size };
 }
 
+/* Calibre of a ship's guns against 120 mm. */
+static float calibre(int type) { return type == 674 ? 3.2f : type == 675 ? 2.4f : type == 673 ? 1.8f : type == 672 ? 1.25f : 1; }
+static int distant(void) { return g_ram[0xCDC5] == 1; }
+
+/* The place on a ship a shot comes from; every round has a barrel of its own. */
+static SeaPoint ship_gun(int s, int what)
+{
+    int right = !s_side[s].left, list = what == S_SHELL ? SEA_MAIN : what == S_TORPEDO || what == S_ROCKET || what == S_BOMB ? SEA_TUBES : SEA_LIGHT;
+    if (!ad_sea_points(right, list)) list = ad_sea_points(right, SEA_SECOND) ? SEA_SECOND : ad_sea_points(right, SEA_LIGHT) ? SEA_LIGHT : SEA_HITS;
+    return ad_sea_point(right, list, s_fired[s][list]++);
+}
+/* Is object b of side s a place on the unit? Small ships use only the first few of the ten, the rest lie at the upper edge. */
+static int in_use(int s, unsigned b) { return r32(b) && g_ram[b + 8] && (!s_side[s].ship || fixed(b + 0x14) - 128 > 40); }
+/* The object of a side that a shot at (x, y) hits when it goes on as now, -1 = none; game pixels. */
+static int will_hit(int s, float x, float y, float vx, float vy)
+{
+    int hit = -1;
+    float best = 3.2f;
+    for (int n = 0; n < OBJECTS; n++) {
+        unsigned o = object_base(s) + (unsigned)n * 0x40u;
+        if (!in_use(s, o)) continue;
+        float tx = fixed(o + 0x10) - 128, ty = fixed(o + 0x14) - 128, t = (tx - x) / vx;
+        if (t > 0 && fabsf(y + vy * t - ty) < best) { best = fabsf(y + vy * t - ty); hit = n; }
+    }
+    return hit;
+}
+static float shore_of(int right, float x)       /* row of a ship's water line nearest to column x */
+{
+    float best = 1e9f, y = 600;
+    for (int i = 0; i < ad_sea_points(right, SEA_LINE); i++) {
+        SeaPoint p = ad_sea_point(right, SEA_LINE, i);
+        if (fabsf(p.x - x) < best) { best = fabsf(p.x - x); y = p.y; }
+    }
+    return y;
+}
+/* The attacker's shots lie in the slots 0-19, the defender's from 20 on. A big ship fires more rounds than a small one has places to be
+ * hit: those fly to an unused object at the upper edge, some of them backwards. They are not shown. */
+#define DEFENDERS_SHOTS 20u
+/* From here on the shot goes straight to where its object will strike, or past the ship. */
+static void aim(Shot *q)
+{
+    int s = q->side, e = !s, right = !s_side[e].left, torpedo = q->what == S_TORPEDO;
+    float gx = q->x / Z4, gy = q->y / Z4, vx = q->vx / Z4, vy = q->vy / Z4, mean = 0;
+    if (distant() || fabsf(vx) < 1 || !(s_side[s].ship || s_side[e].ship)) return;
+    if (s_side[e].ship && (vx > 0) != right) { q->aimed = LOST; return; }
+    int hit = will_hit(e, gx, gy, vx, vy), n = 0;
+    for (int i = 0; i < OBJECTS; i++) {
+        unsigned b = object_base(e) + (unsigned)i * 0x40u;
+        if (in_use(e, b)) { mean += fixed(b + 0x10) - 128; n++; }
+    }
+    if (!n) return;
+    mean = hit >= 0 ? fixed(object_base(e) + (unsigned)hit * 0x40u + 0x10) - 128 : mean / (float)n;
+    if (fabsf(mean - gx) < 24) return;
+    q->gun = gx; q->goal = mean;
+    q->sx = q->x + q->ox; q->sy = q->y + q->oy;
+    q->ex = mean * Z4; q->ey = (gy + vy * (mean - gx) / vx) * Z4;
+    if (s_side[e].ship) {
+        SeaPoint p = ad_sea_point(right, SEA_HITS, hit < 0 ? 0 : hit), stem = ad_sea_point(right, SEA_LINE, 0), stern = ad_sea_point(right, SEA_LINE, 23);
+        if (hit >= 0) { q->ex = p.x; q->ey = torpedo ? shore_of(right, p.x) : p.y; }
+        else if (torpedo) q->ey = vy > 0 ? stem.y + 34 : stern.y - 12;      /* past the bow or the stern */
+        else if (q->ey > stem.y) q->ey = stem.y + 10;
+    }
+    if (torpedo && q->sy < 380) return;
+    q->aimed = 1;
+}
+
+/* Bursts on ships and water thrown up: their objects tell when and where ($0168B6-$01692E, $0167D8). */
+static void sea_hits(void)
+{
+    for (unsigned i = 0; i < SHOTS; i++) {
+        unsigned o = RAM_SHOTS + i * 0x40u, on = g_ram[o + 8] == 0x0D;
+        uint32_t code = r32(o);
+        uint8_t now = !on ? 0 : code >= 0x168B6u && code <= 0x1692Eu ? 1 : code == 0x167D8u ? 2 : shot_flies(o) == S_SHELL ? 3 : 0, was = s_slot[i];
+        s_slot[i] = now;
+        if (now == was || (!now && was != 3) || now == 3) continue;
+        float x = fixed(o + 0x10) - 128, y = fixed(o + 0x14) - 128;
+        int s = i < DEFENDERS_SHOTS, right = !s_side[s].left, from = s_side[!s].type;
+        if (!s_side[s].ship || y < 40) continue;
+        int place = 0, air = unit_kind((unsigned)from) == U_AIR;
+        float best = 1e9f, power = unit_kind((unsigned)from) == U_SHIP ? calibre(from) : air ? 1.8f : 1;
+        for (int n = 0; n < OBJECTS; n++) {
+            unsigned b = object_base(s) + (unsigned)n * 0x40u;
+            if (!in_use(s, b)) continue;
+            float d = fabsf(fixed(b + 0x10) - 128 - x) + fabsf(fixed(b + 0x14) - 128 - y);
+            if (d < best) { best = d; place = n; }
+        }
+        if (now == 1) { ad_sea_burst(right, place, power); continue; }
+        if (now == 2 && g_ram[o + 7] == 4) {                                /* a torpedo has struck */
+            SeaPoint p = ad_sea_point(right, SEA_HITS, place);
+            ad_sea_column(right, p.x, shore_of(right, p.x) + 4, .135f * p.k, 0);
+            continue;
+        }
+        float X = x * Z4 - (float)s_side[s].shift, Y = y * Z4;
+        if (now != 2 && (x < 6 || x > 314)) continue;                       /* a round that missed is off the field */
+        if (Y < 420) Y = 420;
+        if (Y > 716) Y = 716;
+        ad_sea_column(right, X, Y, (Y - 330) * .0021f * powf(power, .25f) * (now == 2 ? 1.15f : 1), Y < shore_of(right, X));
+    }
+}
+
 static void read_shots(void)
 {
     static uint32_t told[8];
@@ -1148,6 +1333,7 @@ static void read_shots(void)
             q->what = what;
             q->vx = fixed(o + 0x18) * Z4; q->vy = fixed(o + 0x1C) * Z4;
             q->side = s_side[0].left == (q->vx > 0) ? 0 : 1;            /* it flies away from its own side */
+            if (s_side[0].ship || s_side[1].ship) q->side = i >= DEFENDERS_SHOTS;
             const Side *sd = &s_side[q->side];
             int from = -1;
             float best = 1e9f, f = q->vx > 0 ? 1.0f : -1.0f;
@@ -1161,6 +1347,16 @@ static void read_shots(void)
                     float d = fabsf(mx - x) + 2 * fabsf(my - y) + (what == S_SHELL ? 70 * (float)s_fired[q->side][n] : 0);    /* one gun, one round */
                     if (d < best) { best = d; from = n; q->ox = mx - x; q->oy = my - y; q->rank = (int)(r16(object_base(q->side) + (unsigned)n * 0x40u + 4) & 3u); }
                 }
+            if (sd->ship) {
+                SeaPoint p = ship_gun(q->side, what);
+                float far_ = distant() ? .3f : 0, len = sqrtf(1 + far_ * far_);
+                q->ox = p.x + (float)sd->shift - x; q->oy = p.y - y;
+                q->size = what == S_SHELL ? .55f + .13f * calibre(sd->type) : what == S_BOMB ? .55f : .85f;
+                q->fresh = 1;
+                if (what == S_SHELL) ad_sea_gun(!sd->left, p.x, p.y, f / len, -far_ / len, p.k, calibre(sd->type));
+                else if (what == S_BULLET || what == S_CANNON || what == S_ROCKET) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, .7f);
+                goto known;
+            }
             if (best > 230) q->ox = q->oy = 0;
             else if (from >= 0) s_fired[q->side][from]++;
             const Image *im = pose(sd->type, q->rank, 0);
@@ -1168,6 +1364,7 @@ static void read_shots(void)
             float big = what != S_SHELL ? 1 : g_ram[o + 7] == 0x2D ? 1.25f : im && !is_whole((unsigned)sd->type) && (float)im->w < 120 * q->size ? .75f : 1;
             q->fresh = 1;
             if (what != S_BOMB && what != S_TORPEDO && what != S_FLYBOMB) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, q->size * big);
+        known:;
         }
         float slip = q->fresh ? 0 : x - q->x - q->vx * (float)s_ticks;
         if (fabsf(slip) > 2) { pan = slip; for (int n = 0; n < q->n; n++) q->tx[n] += slip; }
@@ -1177,6 +1374,19 @@ static void read_shots(void)
         float t = (float)q->age / 12, k = t < 1 ? 1 - t : 0;            /* from our muzzle into the game's path */
         for (int n = 27; n > 0; n--) { q->tx[n] = q->tx[n - 1]; q->ty[n] = q->ty[n - 1]; }
         q->tx[0] = x + q->ox * k; q->ty[0] = y + q->oy * k;
+        if (!q->aimed && !q->age && what != S_TORPEDO && what != S_BOMB && what != S_FLYBOMB) aim(q);
+        if (what == S_TORPEDO && torpedo_swims(o) && !q->aimed) {       /* its track begins where it goes under */
+            float ox = q->ox, oy = q->oy;
+            q->ox *= k; q->oy *= k; q->n = 0;
+            aim(q);
+            if (!q->aimed) { q->aimed = -1; q->ox = ox; q->oy = oy; }
+        }
+        if (q->aimed > 0) {
+            float p = (x / Z4 - q->gun) / (q->goal - q->gun);
+            if (p > 1) q->ty[0] = q->ey + (q->ey - q->sy) * (p - 1) * (what == S_TORPEDO ? .25f : 1);
+            else q->ty[0] = q->sy + (q->ey - q->sy) * p;
+            q->tx[0] = q->sx + (q->ex - q->sx) * p;
+        }
         if (q->n < 28) q->n++;
         q->age += s_ticks;
     }
@@ -1280,8 +1490,8 @@ static void draw_shots(const Canvas *c)
     for (int i = 0; i < SHOTS; i++) {
         const Shot *q = &s_shot[i];
         unsigned o = RAM_SHOTS + (unsigned)i * 0x40u, code = g_ram[o + 7];
-        if (!q->what || !q->n) continue;
-        float s = q->size, x = q->tx[0], y = q->ty[0], v = sqrtf(q->vx * q->vx + q->vy * q->vy) + .001f, cs = q->vx / v, sn = q->vy / v;
+        if (!q->what || !q->n || q->aimed == LOST) continue;
+        float s = q->size, x = q->tx[0], y = q->ty[0], vx = q->aimed > 0 ? q->ex - q->sx : q->vx, vy = q->aimed > 0 ? q->ey - q->sy : q->vy, v = sqrtf(vx * vx + vy * vy) + .001f, cs = vx / v, sn = vy / v;
         if (x < -80 || x > 1360 || y < -60 || y > 736) continue;
         switch (q->what) {
         case S_BULLET:
@@ -1318,7 +1528,7 @@ static void draw_shots(const Canvas *c)
                 float a = (float)q->age * .35f;
                 missile(c, x, y, cosf(a), sinf(a), 15 * s, 3.6f * s, 0x4C6A3Cu, 0);
                 puff(c, x, y - 7 * s, 8 * s, 0xFF9A1Cu, 230, (unsigned)q->age);
-            } else if (code == 0x36) missile(c, x, y, cosf((float)q->age * .12f), sinf((float)q->age * .12f), 21 * s, 8 * s, 0x5C6066u, 0);
+            } else if (code == 0x36) missile(c, x, y, cosf((float)q->age * .12f), sinf((float)q->age * .12f), 21 * s, 8 * s, 0x5C6066u, 0);    /* depth charge */
             else {                                      /* leaves level, then the nose drops */
                 float a = atan2f(sn, fabsf(cs)) * 1.15f;
                 if (a > 1.45f) a = 1.45f;
@@ -1333,7 +1543,7 @@ static void draw_shots(const Canvas *c)
             break;
         }
         case S_TORPEDO:
-            if (!torpedo_swims(o)) missile(c, x, y, cs, sn * .6f, 62 * s, 5.6f * s, 0x6E7680u, 1);
+            if (!torpedo_swims(o) && !s_side[q->side].ship) missile(c, x, y, cs, sn * .6f, 62 * s, 5.6f * s, 0x6E7680u, 1);
             break;
         case S_FLAME: {
             float mx = q->tx[q->n - 1], my = q->ty[q->n - 1];
@@ -1365,12 +1575,27 @@ static void battle_scene(const GVDP *v)
     read_sprites(v);
     Canvas c = { &s_scene[0][0], 320 * Z4, FIELD_H, SCENE_W };
     for (int y = 0; y < FIELD_H; y++) memcpy(s_scene[y], s_back[y], sizeof s_back[y]);
+    int ships = s_side[0].ship || s_side[1].ship, shift[2] = { 0, 0 };
+    if (ships) {
+        ad_sea_tick(s_ticks);
+        for (int h = 0; h < 2; h++) {
+            Side *sd = &s_side[side_of(h)];
+            unsigned o = object_base(side_of(h));
+            if (sd->ship && r32(o)) sd->shift = ((int)(int16_t)r16(o + 0x10) - 128 - sd->rest) * Z4;
+            shift[h] = sd->shift;
+            if (sd->ship && r32(o) && g_ram[o + 8]) ad_sea_draw_water(&c, h, sd->shift);
+        }
+        for (int i = 0; i < SHOTS; i++) if (s_shot[i].what == S_TORPEDO && s_shot[i].aimed != LOST && torpedo_swims(RAM_SHOTS + (unsigned)i * 0x40u) && s_shot[i].ty[0] > 350)     /* the game lets some run up into the sky */
+            ad_sea_draw_wake(&c, s_shot[i].tx, s_shot[i].ty, s_shot[i].n, unit_range((s_shot[i].ty[0] - 330) / 300) * 6.5f + .5f);
+        ad_sea_draw_effects(&c, 1, shift);
+    }
     for (int rank = 3; rank >= 0; rank--) {
         if (rank == 1) for (int s = 0; s < 2; s++) if (is_whole((unsigned)s_side[s].type)) draw_whole(&c, s);
         draw_side(&c, 0, rank);
         draw_side(&c, 1, rank);
     }
     read_shots();
+    if (ships) { sea_hits(); ad_sea_draw_effects(&c, 0, shift); }
     draw_blasts(&c);
     draw_hits(&c);
     /* only ships throw up water; tracers on land have white frames too */
@@ -1381,9 +1606,10 @@ static void battle_scene(const GVDP *v)
     /* small sprites that belong to no unit and no shot: sparks, water, or something new */
     for (int k = 0; k < s_bsprs; k++) {
         const BSprite *b = &s_bspr[k];
+        if (ships && ship_at(b->x + b->w / 2 >= 160) && b->y > 60) continue;     /* sparks on a ship */
         if (b->unit != -1 || b->w * b->h > 128 || is_shot(b) || (b->y < 40 && !up[0] && !up[1]) || b->x <= -16 || b->y + b->h > 184) continue;
         float x = ((float)b->x + (float)b->w * .5f) * Z4, y = ((float)b->y + (float)b->h * .5f) * Z4;
-        if (at_sea && is_foam(v, b)) { puff(&c, x, y, 15, 0xE8F0F4u, 210, (unsigned)(b->x * 7 + b->y)); continue; }
+        if (at_sea && is_foam(v, b)) continue;              /* wakes and splashes: ad_sea.c */
         if (slope != 0) {
             for (int q = -17; q <= 17; q++) for (int w = -2; w <= 2; w++)
                 blend(&c, (int)(x + (float)q * .81f), (int)(y + (float)q * slope * .81f) + w, abs(w) < 2 ? 0xFFE9A8u : 0xFF8A22u, abs(w) < 1 ? 250 : 120);
@@ -1399,7 +1625,7 @@ static void battle_scene(const GVDP *v)
             uint32_t p = s_front[y - 660][x];
             if (p >> 24) s_scene[y][x] = mix(s_scene[y][x], p, (p >> 24) + (p >> 31));
         }
-    if (s_weather >= RAIN) falling(&c, t);
+    if (s_weather >= RAIN) falling(&c, t, ships);
 }
 
 /* ==== intro: the title's characters and the two magazines of the credits ==== */
@@ -1868,6 +2094,58 @@ static int overview_up(const GVDP *v)
 static int s_bright;                            /* 0 black, 1 fading, 2 full (ad_fade_tables) */
 static int s_panel_from;                        /* first line drawn as a menu panel, 224 = none */
 
+/* The card above the title menu (tools/hd/titlecard.py): the art file's picture with the build's version set into it. */
+#define CARD_X 80
+#define CARD_Y 12
+#define CARD_VERSION_X 1048                     /* on the card: left edge and middle of the version */
+#define CARD_VERSION_Y 25
+static uint32_t *s_card;
+static int s_card_w, s_card_h, s_card_up;
+static void load_card(void)
+{
+    const Image *im = find("titlecard");
+    if (!im || im->w + CARD_X > 320 * Z4 || !(s_card = malloc((size_t)im->w * (size_t)im->h * sizeof *s_card))) return;
+    memcpy(s_card, im->px, (size_t)im->w * (size_t)im->h * sizeof *s_card);
+    s_card_w = im->w; s_card_h = im->h;
+    Canvas c = { s_card, im->w, im->h, im->w };
+    int x = CARD_VERSION_X;
+    for (const char *p = AD_VERSION; *p; p++) {
+        char name[8];
+        snprintf(name, sizeof name, "tc_%c", *p);
+        const Image *digit = find(name);
+        if (!digit) continue;
+        blit(&c, digit, x, CARD_VERSION_Y - digit->h / 2, 0, 256, NULL);
+        x += digit->w;
+    }
+}
+/* The title menu is up: its table is the list engine's ($FFE420) and its rows stand on plane A, from (16, 10) on every
+ * second row (docs/notes/menu.md). The table stays in RAM on some later screens, the rows do not. */
+static int title_menu_up(const GVDP *v)
+{
+    const uint8_t *r = &g_ram[0xE420];
+    if (r32(0xE422) != 0x0EF12Fu || r32(0xE42A) != 0x603Cu || (v->vsram[0] & 0x3FFu)) return 0;
+    unsigned base = (unsigned)(v->reg[2] & 0x38u) << 10;
+    for (int k = 0; k < 6 && r[0] != 0xFF; k++, r += 14) {
+        uint32_t text = (uint32_t)r[3] << 16 | (uint32_t)r[4] << 8 | r[5];
+        if (r[8] == 0x60 && r[9] == 0x04) continue;     /* the button layout is put together otherwise */
+        for (unsigned i = 0; i <= mem8(text) && i < 24; i++) {
+            int ink, paper;
+            unsigned tile = v16(v, base + (10u + r[1]) * 128u + (16u + i) * 2u);
+            if (!tile_is(v, tile, &g_rom[ROM_FONT8 + mem8(text + 1 + i) * 8u], &ink, &paper)) return 0;
+        }
+    }
+    return 1;
+}
+static void card_row(int y, const uint8_t *sprite, uint32_t *row)       /* row = the picture's first column */
+{
+    if (!s_card_up || y < CARD_Y || y >= CARD_Y + s_card_h) return;
+    const uint32_t *c = s_card + (y - CARD_Y) * s_card_w;
+    for (int i = 0; i < s_card_w; i++) {
+        unsigned a = c[i] >> 24;
+        if (a && !sprite[CARD_X + i]) row[CARD_X + i] = mix(row[CARD_X + i], s_bright == 2 ? c[i] : faded(c[i]), a + (a >> 7));
+    }
+}
+
 static void unit_count(const GVDP *v, int map);
 void ad_hd_frame(const GVDP *v, const AdMapView *view)
 {
@@ -1912,6 +2190,7 @@ void ad_hd_frame(const GVDP *v, const AdMapView *view)
     }
     s_overview = art && !view && !panel && s_mode == M_NONE && s_bright && overview_up(v);
     if (s_overview) ad_ground_overview(s_over);
+    s_card_up = art && s_card && !view && !s_in_battle && s_mode == M_NONE && s_bright && title_menu_up(v);
     collect_text(v, panel, view != NULL);
     int intro = g_ram[0x0110] == 6;
     ad_minimap_frame(v, s_mode == M_MAP ? view : NULL, gvdp_hd_margin());
@@ -2029,6 +2308,7 @@ static void row_hook(void *user, const GVDP *v, int line, int sub, int S, int wi
         for (int i = 0; i < 1280 && margin + i < width; i++)
             if (o[i] && !sprite[i]) row[margin + i] = s_bright == 2 ? o[i] : faded(o[i]);
     }
+    if (S == Z4 && gvdp_display_enabled(v) && width - 2 * margin >= 320 * Z4) card_row(line * S + sub, sprite, row + margin);
     if (S == Z4 && gvdp_display_enabled(v)) ad_minimap_row(line * S + sub, width, margin, sprite, row);
     if (S == Z4) ad_menu_row(line * S + sub, row, width);
 }
@@ -2091,6 +2371,7 @@ void ad_hd_vint(void)
     fprintf(stderr, "[ADS] HD art %s: %s\n", path[0] ? path : "(no file)", s_loaded ? s_on ? "on, F10 toggles" : "off, F10 toggles" : "not loaded");
     if (!s_loaded) return;
     load_han();
+    load_card();
     gvdp_hd_set_smooth(s_on);
     genesis_hd_set_row_hook(row_hook, NULL);
     g_hd_toggle_hook = ad_hd_toggle;

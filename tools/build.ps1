@@ -5,7 +5,7 @@
 # fetched from GitHub at the commit of recomp\RECOMPILER_COMMIT and gets the patches of recomp\patches. Results:
 #   build\rom\ad-tr.md   the ROM with every language (tools\translate_rom.py)
 #   build\hd\pack.bin    its 16x16 text and the 8x8 font at 4x (tools\hdpack.py)
-#   build\hd\art.bin     pictures, Chinese names (tools\hd\build_art.py; about 8 minutes, only when a source is newer)
+#   build\hd\art.bin     pictures, Chinese names, the title card (tools\hd\build_art.py; about 8 minutes, only when a source is newer)
 #   build\recomp-tr      the program; with -Release build\release-tr, without the debug server
 param(
     [string]$Rom = "$PSScriptRoot\..\..\AD-jp-native\ad-jp.md",
@@ -35,7 +35,7 @@ if ($Only -in '', 'pack') {
     $log[-1]
 }
 if ($Only -in '', 'art', 'text') {
-    $lettering = 'hantext.py', 'typeface.py', 'fonts', 'try_style.py'
+    $lettering = 'hantext.py', 'typeface.py', 'titlecard.py', 'fonts', 'try_style.py'
     $pictures = @("$root\art\hd") + (Get-ChildItem "$root\tools\hd" | Where-Object { $_.Name -notin $lettering -and $_.Name -ne '__pycache__' }).FullName
     if ($Only -ne 'text' -and (Newer $art $pictures)) { 'HD art: about 8 minutes ...'; Run "$root\tools\hd\build_art.py" --out $art }
     else { Run "$root\tools\hd\build_art.py" --text --out $art }

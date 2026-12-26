@@ -79,6 +79,14 @@ Start dates are dynamic in a campaign: `$006832` continues from the current date
 game jumps to `$00151E` with d0 = 0 instead of the next map (epilogue and credits). Seen in
 play after a great victory in FrAfrica. The counter is cleared by the CAMPAIGN handler.
 
+## Winning a map at once (tests)
+
+With `AD_CHEAT=1` in the environment (off without it): F2 in the player's map loop wins the map with a great victory,
+F1 with a normal one; without a window a file `win` in the data folder (`g` or `n`). `ad_cheat_win`
+(`ad_restart.c`) strikes out all enemies but one, sets `$CC2F` and enters the game's own `$00B616` (army `$CDBB` is
+beaten, then the test at `$00B6C4`) with the stack `$FFCDA6`. Result text, reward and next map are the real ones.
+Works in standard mode too. `tools/test_rewards.py` uses it: all cases in about 4 minutes.
+
 ## Shown on the turn screen (tr build)
 
 The turn screen `$008B1A` draws NOW (row 15) and END (row 18) in the 16x16 font. `translate_rom.py`

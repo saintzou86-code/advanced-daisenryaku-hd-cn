@@ -11,7 +11,7 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 |---|---|---|
 | terrain | all 69 codes in all 6 seasons / weathers (`ad_ground.c`) | – |
 | units | see "Units" | the game's tiles / sprites |
-| battle backdrops | every kind of terrain, left and right half by the two units' terrain, with season and weather | – (units without art stand as original sprites on an HD ground) |
+| battle backdrops | every kind of terrain, left and right half by the two units' terrain, with season and weather; the sea calm, rough or frozen | – (units without art stand as original sprites on an HD ground) |
 
 
 ## Data
@@ -28,6 +28,7 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 
 ## Style (`tools/hd/style*.py`)
 
+`build_art.py --sea` renews only ships, sea and smoke in a finished file.
 `build_art.py` makes the pictures and hands them to `style.apply`; `--legacy` leaves that out.
 `try_style.py --parts ... --out FILE` applies single parts to an art file that exists. The rules are at the top of `style.py`.
 
@@ -58,7 +59,7 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
   start, or to be produced until 30 days after the scenario's date) are complete.
 - **Kind** (`unit_kind`) comes from the class in the type table `$02B1F2` + 22: aircraft fly 26 px above their
   object, vehicles and guns stand, men march, 656 and 669 ride, ships / trains / 632 / the flak tower are *whole* units: the game
-  puts one picture together from all ten objects, so `draw_whole` draws one and watches their sprites.
+  shows one picture for all ten objects, so `draw_whole` draws one (ships: "Ships" below).
 - Aircraft (and the V-1) against aircraft: the game shows sky only (`bg_sky`).
 - Sizes: vehicles and guns to scale (28 px per metre), guns under 4.5 m enlarged because the men are larger than
   life; big pieces and forts have fixed widths (`WHOLE`, `FORTS` in `build_art.py`).
@@ -78,6 +79,39 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 - 636, 638, 640 use the painting of 634. 59, 60, 126, 171 share a picture with another air force and
   carry its markings.
 - **Unverified:** some units (e.g. 522, 546, 527, 524, 478, 479, 498, 623) are drawn without a side view; not every unit was compared with photographs.
+
+### Ships (`tools/hd/ships.py`, `render3d.py`, `recomp/game/ad_sea.c`)
+
+The type table has nine, the same for every nation: 671 destroyer, 672 light cruiser, 673 heavy cruiser, 674 battleship, 675 battle
+cruiser, 676 carrier, 677 landing ship, 678 supply ship, 679 submarine.
+
+**What the game does** (RAM and sprites of 24 kinds of battle, `tools/sea_sheets.py`):
+- Each is one picture from the bow quarter, the bow away from the enemy, mirrored for the other side. The ten objects are places on it:
+  shots start and strike there; small ships use the first five, the rest lie at the upper edge. +4 of the first object is the pose: `$FFFF` / 0 turrets ahead and astern, 1 half way, 2 on the enemy
+  (`$016DA4` -> `$016DBA` -> `$016E30` -> `$016F2E` -> `$017564`). +7 is the picture: the submarine has `$0D` (bow quarter, gun) and `$0E` (side on, torpedoes and
+  depth charges).
+- A distant fight (`$FFCDC5` = 1) begins at the firing ship; the camera then follows the shells two screens on: both sides' objects
+  move by 640 pixels, and x modulo 320 is a ship's place at rest.
+- A shot's object (+0, while +8 = `$0D`): `$0165B8` shell, `$01656A` tracer, `$0164DE` torpedo falling, `$01653A` torpedo running, `$016444` / `$01644A` thrown in a curve,
+  `$0168B6` to `$01692E` in steps of `$14` the seven stages of a burst, `$0167D8` water thrown up (+7: 4 a torpedo at the hull, `$3D` beside the ship).
+- Slots 0-19 of the shots are the attacker's, 20-31 the defender's (24 battles). A big ship fires ten rounds at a small one's five places: the rest fly to
+  unused objects at the upper edge, some backwards, and burst there. The HD picture leaves those out.
+- No ship sinks on screen: the loss is entered when the picture is already dark.
+- With `$FFCDAA` = 3 or 5 no ship can begin an attack; those pictures appear only when both are written with the last key.
+
+**The pictures:** solids built in code after a class each (674 Bismarck, 675 Scharnhorst, 673 Admiral Graf Spee, 672 Dido, 671 a destroyer with two funnels, 676 a
+fleet carrier with its island to starboard, 677 a tank landing ship, 678 an armed liner, 679 a boat of about 750 t), hulls at about four fifths of their length,
+everything 1.14 times higher than to scale. No photo or drawing was traced and no image model used. `render3d.py` draws them with a z-buffer, one sun with a shadow map
+and dark corners, three times too large; paint, seams, rust and windows are functions of the place on the ship. All ships share one camera with the sea
+(`HORIZON` = row 330).
+- Every ship is drawn for both sides, because the light always comes from the upper left, and in the three poses.
+- `ship<n>_<side>` in the art file (`ship679t_` = side on) is no picture but a packed block (`blob`, `pack`): runs of pixels of the pose at rest, what differs in the
+  other two, reflection with shadow and foam at half size, the camera, and places on the field: muzzles, flak, tubes, funnels, water line, where hits
+  show, the lowest dry row of every column. `ad_sea_ship` unpacks it at the start of a battle. `u<n>_r0_0` is a small copy that says the unit has art.
+- They are drawn after `style.apply` and are not styled again. The map icons are the painted ones of `ships1` / `ships3` as before.
+- **At run time** (`ad_sea.c`): the hull rises with the swell behind a fixed water line; foam is a pattern in metres that runs aft; each round
+  leaves a barrel of its own (`ship_gun`); a shot flies straight from there to the place its object will strike (`aim`); bursts, water and
+  what goes on burning start when the shot's object changes (`sea_hits`).
 
 ### Raised barrels (`tools/hd/raised.py`, `raised` and `mouth` in `ad_hd.c`)
 
@@ -129,7 +163,14 @@ It is used only when the bitmap agrees with `$FFA000` hex by hex, so other scree
 - Alpha of a backdrop = what the pixel is (255 sky, 254 far things, 253 ground, 252 water). `dress` lays
   mud, snow, ice and the weather's light over it once, at the start of a battle. Mud (`muddy`) begins in patches on the
   meadow behind the open ground, and puddles lie in perspective: a straight line between wet and dry ground looks cut.
-- `$FFCDAA` is the weather of a battle: 0-1 fair, 2 rain, 3 storm clouds, 4 snow, 5 heavy snow; `$FFCDAB` the
+- **Sea** (`tools/hd/seas.py`): five lengths of waves as a height field, seen by the ships' camera, mirroring the sky; computed, no painting. `bg_sea` fair,
+  `sea_rough` for storm and heavy snow, `sea_ice` for frozen sea, `sea_harbour` under a ship in port: the far shore of the painted port, a quay
+  wall, still water. The last three are kept as the rows that differ, three bytes a pixel (`ad_sea_backdrop`). In bad weather `dress` lets the water end in the
+  sky's grey. Sea bridges keep the water they had.
+- Between a ship and land the game shows a coast: `coast_at` lets the hills run down to a beach with surf. Tanks and guns stand on the land.
+- **Smoke, fire, thrown-up water** (`tools/hd/smoke.py`): `puff0-7` are lumps of noise lit from the upper left; the program colours them as powder smoke, black
+  smoke or fire. `column0-9` is a plume from rising to falling back.
+- `$FFCDAA` is the weather of a battle: 0-1 fair, 2 rain, 3 storm (driving rain in the original; the HD picture has it at sea only), 4 snow, 5 heavy snow; `$FFCDAB` the
   ground as on the map. Seen by writing both before an attack; `$FFCC27` alone changes nothing.
 
 ## Shadows: nothing may hover

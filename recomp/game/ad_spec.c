@@ -55,6 +55,7 @@ extern uint8_t g_rom[0x400000];
 #define AD_MAIN_MENU_PC      0x005EAAu
 /* "Restart" (ad_restart.c): the map's start is put back and the map entry $0085D4 runs again. */
 #define AD_MAP_START_PC      0x0085D4u
+#define AD_ARMY_BEATEN_PC    0x00B616u      /* AD_CHEAT: army $FFCDBB is beaten, then the test for a victory */
 
 static jmp_buf s_soft_reset_jmp;
 static void   *s_entry_tail_frame;
@@ -372,6 +373,7 @@ void ad_frame_vint(void);     /* ad_frame.c */
 void ad_hd_vint(void);        /* ad_hd.c */
 void ad_quick_hook(uint32_t pc);             /* ad_quick.c */
 int  ad_restart_hook(uint32_t pc);           /* ad_restart.c */
+int  ad_cheat_win(void);                     /* ad_restart.c */
 int  ad_mapzoom_frame_step(int in_scroll);   /* ad_mapzoom.c */
 int  ad_mouse_hook(uint32_t pc);             /* ad_mouse.c */
 
@@ -703,6 +705,10 @@ static int ad_instruction_hook(uint32_t pc)
     /* Mouse control (ad_mouse.c, docs/notes/controls.md "Mouse") */
     case 0x005222u: case 0x008828u: case 0x00883Eu: case 0x007E56u: case 0x007E74u:
         if (pc == 0x008828u) { s_map_loop_vint = s_vints; ad_extra_map(); }
+        if (pc == 0x008828u && s_soft_reset_armed && ad_cheat_win()) {
+            s_restart_pc = AD_ARMY_BEATEN_PC;
+            longjmp(s_soft_reset_jmp, 2);
+        }
         if (pc == 0x008828u || pc == 0x007E56u) s_cursor_age = 0;
         if (pc == 0x007E56u) ad_extra_list_before();
         if (pc == 0x007E74u) ad_extra_list_after();
@@ -713,7 +719,7 @@ static int ad_instruction_hook(uint32_t pc)
         return 0;
     /* Rules of the port (ad_extra.c, docs/notes/controls.md) */
     case 0x00A8A0u: case 0x00E700u:
-    case 0x006088u: case 0x0060EAu: case 0x00A7E8u: case 0x00A7FCu: case 0x00B616u: case 0x01051Eu: case 0x0105FCu:
+    case 0x006088u: case 0x0060EAu: case 0x00A7E8u: case 0x00A7FCu: case 0x00B616u: case 0x01051Eu: case 0x0105FCu: case 0x010964u:
     case 0x00F73Au: case 0x00F75Au: case 0x010502u: case 0x00B712u:
     case 0x0093FCu: case 0x008674u: case 0x0125EEu: case 0x006988u: case 0x00FA14u:
     case 0x00FC78u: case 0x00E50Eu: case 0x00E904u: case 0x019564u: case 0x006930u: case 0x00A90Eu: case 0x00A922u:
@@ -932,7 +938,7 @@ static void ad_call_hblank(void)      { recomp_call_addr(0x00FFFF06u); }
 #error "AD_ROM_CRC32/AD_ROM_SIZE missing – build via tools/build.sh"
 #endif
 #if AD_ROM_VARIANT_TR
-#define AD_DISPLAY_NAME "大战略：德意志闪电战 高清中文版"        /* the window title; this fork: Advanced Daisenryaku HD CN */
+#define AD_DISPLAY_NAME "大战略 非官方高清重制版"        /* the window title; this fork: Advanced Daisenryaku HD CN */
 #elif AD_ROM_VARIANT_EN
 #define AD_DISPLAY_NAME "Advanced Daisenryaku (EN-Patch)"
 #else

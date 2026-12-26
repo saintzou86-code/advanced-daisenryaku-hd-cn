@@ -827,11 +827,27 @@ void ad_extra_list_after(void)
     window_write();
 }
 
+/* $010964: a row's number is about to be drawn at A1, two cells wide. The third digit goes to the left, over the frame,
+ * where the game never clears it: the frame comes back when a shorter number follows. The row under the cursor is
+ * drawn another way, with two digits only, so the third is always written here. */
+static struct { uint16_t at, was; } s_frame[32];
+static void list_number(void)
+{
+    unsigned at = (g_cpu.A[1] - 2u) & 0xFFFFu, i = 0;
+    while (i < 32 && s_frame[i].at && s_frame[i].at != at) i++;
+    if (i == 32 || s_long_n < 100) return;
+    unsigned n = m68k_read16(g_cpu.A[0]);
+    if (n < 100) { if (s_frame[i].at) put16(at, s_frame[i].was); return; }
+    if (!s_frame[i].at) { s_frame[i].at = (uint16_t)at; s_frame[i].was = (uint16_t)rw(at); }
+    put16(at, rw(0xCD3E) + n / 100);                           /* $FFCD3E: the font's first tile and the row's colours */
+}
+
 /* $0105FC: the game has listed its own stored units for the hex; ours follow. */
 static void hangar_list(void)
 {
     int n = store_count();
     s_long_n = 0;
+    memset(s_frame, 0, sizeof s_frame);
     if (!n || AD_ROM_SIZE < 0x300000u || g_ram[0xCDE6] || !free_slot()) return;
     unsigned count = rw(R_CHOICE), slots = g_ram[R_ARMIES + 32u * g_ram[R_ARMY] + 8u];
     int same_day = rw(R_STORE + 2) == today();
@@ -1169,6 +1185,7 @@ int ad_extra_hook(uint32_t pc)
     /* a row on screen stays valid when the switch goes off meanwhile (Esc menu) */
     case 0x00A7FCu: return vehicle_chosen() || hangar_store();
     case 0x01051Eu: hangar_send(); return 0;
+    case 0x010964u: list_number(); return 0;
     default: break;
     }
     if (pc == 0x0125EEu) vehicle_forget(rw(rw(0xCC12) + 6), g_ram[rw(0xCC12) + 8], 0);

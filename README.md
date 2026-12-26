@@ -1,16 +1,16 @@
-# 大战略：德意志闪电战 高清中文版
+# 大战略 非官方高清重制版
 
 **Advanced Daisenryaku HD CN** · [English](#english)
 
-1991 年 Mega Drive 游戏《Advanced Daisenryaku: Deutsch Dengeki Sakusen》的非官方 Windows 移植，
-带高清画面、简体中文译文和可选的规则改进。
+1991 年 Mega Drive 游戏《大战略：德意志闪电战》（Advanced Daisenryaku: Deutsch Dengeki Sakusen）的
+非官方 Windows 重制版，带高清画面、简体中文译文和可选的规则改进。
 
 - **这是修改版（fork）。** 它基于 hexporter 的
   [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku)（原生移植和英、德、法、西译文）
   和 Matthew Stanley 的 [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp)（静态重编译框架）。
   本项目与这两位作者、SEGA 和 SystemSoft 均无关系，也未得到他们的认可。
 - **不含游戏 ROM。** 需要你自备日版卡带的 ROM。
-- **免费，禁止商用**，许可证为 PolyForm Noncommercial 1.0.0。
+- **免费发布，禁止商用**，许可证为 PolyForm Noncommercial 1.0.0。转载请保留作者署名；如果你是花钱买的，请退款。
 - **问题请报到[本仓库的 Issues](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/issues)**，不要报到上游。
 
 ![地图和小地图](docs/images/map.jpg)
@@ -18,7 +18,7 @@
 | | |
 |---|---|
 | ![战斗](docs/images/battle.jpg) | ![任务简报](docs/images/briefing.jpg) |
-| ![功能开关](docs/images/menu.jpg) | |
+| ![功能开关](docs/images/menu.jpg) | ![主菜单](docs/images/title.jpg) |
 
 ## 关于游戏
 
@@ -33,7 +33,7 @@
 - 状态栏显示已出击部队数和上限。
 
 **中文**
-- 简体中文译文根据日文原文自行翻译，包括菜单、名称、任务简报、战果和片头，没有使用其他汉化版的内容。
+- 简体中文译文由 **Claude Opus 5.6** 根据日文原文翻译并校对，包括菜单、名称、任务简报、战果和片头，没有使用其他汉化版的内容。
 - 游戏内可以切换中、英、德、法、西、日文。Esc 菜单始终是中文。
 - 切到原版画面时，部队、武器、地形等名称显示英文。
 
@@ -64,7 +64,7 @@
 需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。目前只提供 Windows 版。
 
 1. 从[本仓库的 Releases](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/releases)下载
-   `AD-HD-CN-v0.1.0-windows-x64.zip`，解压到任意文件夹。
+   `AD-HD-CN-v0.1.1-windows-x64.zip`，解压到任意文件夹。
 2. 准备日版 Rev A 的 ROM：1,048,576 字节，CRC32 `E0D5E18A`，未压缩的 `.md` 或 `.bin`。
 3. 启动 `Advanced Daisenryaku HD CN.exe`，选择 ROM。只问一次；补丁打在副本上，不修改你的文件。
 
@@ -113,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Rom "日版 ROM 的路
 
 ## 美术的来源
 
-- 战斗背景、地形，以及部分单位和人物，由**图像生成模型**制作，再用程序处理。
+- 战斗背景、地形，以及部分单位和人物，先由**图像生成模型**画出草稿，再经过多次手工调整，最后用程序处理。
 - 其余单位由**代码绘制**（`tools/hd/drawn*.py`），参照历史照片和侧视图；有些型号没有找到侧视图，细节可能不准确。
 - 中文字形来自 Noto Sans SC，西文字形来自 Nunito Sans。声音和音乐来自你自己的 ROM。
 
@@ -133,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Rom "日版 ROM 的路
 
 ## English
 
-An unofficial, modified version (fork) of hexporter's
+**大战略 非官方高清重制版** (Advanced Daisenryaku HD CN) is an unofficial, modified version (fork) of hexporter's
 [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku), the native port of the 1991 Mega Drive strategy game,
 built with Matthew Stanley's [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp). Not affiliated with or endorsed
 by either of them, SEGA or SystemSoft. Free and non-commercial (PolyForm Noncommercial 1.0.0).
@@ -143,7 +143,7 @@ by either of them, SEGA or SystemSoft. Free and non-commercial (PolyForm Noncomm
 What this fork adds:
 
 - full-colour HD art for the map, battles and all 690 units (F10 shows the original pixels), and a minimap;
-- a Simplified Chinese translation of our own, made from the Japanese original;
+- a Simplified Chinese translation of our own, translated and proofread by Claude Opus 5.6 from the Japanese original;
 - mouse control, an Esc menu (in Chinese only) with key settings, save states and speed;
 - optional rules. On by default: captured units as campaign rewards, and aircraft that do not block ground units. Off by default:
   a hangar for 250 units, vehicles and anti-tank guns for infantry, automatic supply and more.
@@ -151,7 +151,7 @@ What this fork adds:
 The game starts in Chinese. To change the language, press C three times on the map, choose 系统 and go to the last row
 (English, Deutsch, Français, Español, 日本語); the choice is kept.
 
-Part of the art (backdrops, terrain, some units and figures) was made with an image model. The other units are drawn by code after
+Part of the art (backdrops, terrain, some units and figures) was drafted with an image model and then adjusted by hand many times. The other units are drawn by code after
 historical photographs and side views.
 
 Windows x64 only; the Mac scripts come from upstream and are untested here. Building: [`DEVELOPMENT.md`](DEVELOPMENT.md). Please report

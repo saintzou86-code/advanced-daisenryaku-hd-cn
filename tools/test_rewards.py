@@ -10,11 +10,10 @@ import re
 import battle
 import hd_battle as h
 from hd_session import ROOT, session
-from test_extras import ARMIES, go, own_units, pick
-from test_hangar import DEPLOY, STORE, SIZE, TOWN, first, ground, map_runs, menu, place, record, selected, shot, stored
+from test_extras import own_units, pick
+from test_hangar import DEPLOY, STORE, SIZE, TOWN, ground, map_runs, menu, place, selected, shot, stored
 
-CAPTURE, INFANTRY = 0x00B3FA, 633
-MAP, GREAT_TURNS = 0xFFCC37, 0xFFCC2F
+MAP = 0xFFCC37
 
 
 def rewards():
@@ -36,30 +35,11 @@ def table():
     print("table: 72 units, dates and names ok")
 
 
-def win(g):
-    """Infantry takes the last enemy's capitals; then on to the first day of the next map."""
+def win(g, great=True):
+    """The map is won by AD_CHEAT; then on to the first day of the next map."""
     was = g.mem(MAP, 1)
-    enemies = [n for n in range(8) if g.mem(ARMIES + 32 * n + 9, 1)[0] and not g.mem(ARMIES + 11, 1)[0] >> n & 1]
-    for n in enemies[1:]:
-        h.write(g, ARMIES + 32 * n + 9, b"\0")
-    enemy = ARMIES + 32 * enemies[0]
-    slot = first(g)[0]
     maps = g.log.read_bytes().count(b"Restart: start of map")
-    for _ in range(60):                         # a town falls by chance, and the enemy may have another capital to go to
-        army = g.mem(enemy, 32)
-        at = army[13], army[12]
-        for o in range(0, 0x1800, 24):
-            if tuple(g.mem(0xFFB000 + o, 2)) == (at[1], at[0]):
-                h.write(g, 0xFFB000 + o, b"\xff" + bytes(23))
-        h.write(g, slot, record(at, INFANTRY, strength=10))
-        assert CAPTURE in menu(g, at), at
-        pick(g, CAPTURE, 30)
-        late = g.frame() + 900
-        while g.mem(enemy + 9, 1)[0] and not g.mem(slot + 4, 1)[0] & 0x80 and g.frame() < late:
-            g.wait(10)
-        g.wait(60)
-        if not g.mem(enemy + 9, 1)[0]:
-            break
+    (g.folder / "win").write_text("g" if great else "n")
     end, n = g.frame() + 12000, 0
     while g.log.read_bytes().count(b"Restart: start of map") == maps:
         assert g.frame() < end, "no new map"
@@ -99,10 +79,9 @@ def wins():
             ("great victory", 4, True, "hangar,limit,reward", r[4][0]), ("victory", 4, False, "hangar,limit,reward", r[4][1]),
             ("an aircraft", 10, True, "hangar,reward", r[10][0]), ("without the hangar", 24, True, "reward", r[24][0]),
             ("map without a reward", 0, True, "hangar,limit,reward", 0), ("switch off", 4, True, "hangar,limit", 0)):
-        with session(start="campaign", env={"AD_FEATURES": features}) as g:
+        with session(start="campaign", env={"AD_FEATURES": features, "AD_CHEAT": "1"}) as g:
             h.write(g, MAP, bytes([number]))
-            h.write(g, GREAT_TURNS, bytes([5 if great else 0]))
-            before = win(g)
+            before = win(g, great)
             said = b"Reward: map" in g.log.read_bytes()
             assert said == bool(unit), label
             if unit:

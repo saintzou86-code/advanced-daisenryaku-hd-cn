@@ -38,7 +38,7 @@ reads changes. `AD_FRAME=0` turns it off.
 - **Bombing the ground** (command 轰炸 of a bomber) does not go through `$00D88A`: both records and `$FFCD42`
   keep the pointers of the last fight. The bomber is `$FFCD0C`; the defender's ten objects are empty.
 - Where the sides stand is read once, on the first battle frame, from the mean start x of each
-  block's objects (used = any byte non-zero): in all 48 battles of the RAM recordings the
+  block's objects (used = any byte non-zero; a ship: its first object, small ones leave the last five unused at the upper edge): in all 48 battles of the RAM recordings the
   attacker's started right (x 245–406), the defender's left (below 0). A block without objects
   is placed by the other's position. **Hypothesis:** a ranged artillery attack shows only its
   target, standing on the right – there a fixed "attacker right" swapped the countries
