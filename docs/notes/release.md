@@ -121,5 +121,5 @@ rewritten to `@executable_path/../Frameworks/…`.
      iconset).
 5. **Bundle identifier:** `io.github.saintzou86-code.advanced-daisenryaku-hd-cn` (`BUNDLE_ID=…` overrides);
    keep it stable, macOS keys permissions and preferences on it.
-6. Version comes from `project(… VERSION …)` in `recomp/CMakeLists.txt` (0.1.1, counted apart from upstream's), the build
+6. Version comes from `project(… VERSION …)` in `recomp/CMakeLists.txt` (0.1.2, counted apart from upstream's), the build
    field is `git describe` (`-dirty` with uncommitted changes).

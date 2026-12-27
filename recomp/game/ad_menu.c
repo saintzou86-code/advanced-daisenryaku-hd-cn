@@ -14,6 +14,7 @@
 #include "ad_minimap.h"
 #include "ad_hd.h"
 #include "ad_menu.h"
+#include "ad_music.h"
 #include "app_config.h"
 #include "game_spec.h"
 #include "gamepad.h"
@@ -35,6 +36,7 @@ int  runner_load_state_file(const char *path);
 void glue_restart_game_fiber(uint32_t resume_pc);
 void audio_set_master_volume(int pct);
 void audio_discard_playback(void);
+void audio_set_playback_enabled(int enabled);
 const char *ad_port_setting(const char *key);       /* ad_lang.c */
 void ad_port_store(const char *key, const char *value);
 
@@ -382,7 +384,9 @@ static int slot_load(int slot)
 {
     char path[512];
     slot_path(path, sizeof path, slot, "state");
-    return runner_load_state_file(path);
+    int ok = runner_load_state_file(path);
+    if (ok) ad_music_state_loaded();
+    return ok;
 }
 
 /* The slot of the save and load keys. */
@@ -441,6 +445,11 @@ static void hold_set(int v)
 }
 static int  volume_get(void) { return g_app_config.volume / 10; }
 static void volume_set(int v) { g_app_config.volume = v * 10; audio_set_master_volume(g_app_config.volume); }
+static int  music_get(void)  { return ad_music_volume() / 10; }
+static void music_set(int v) { ad_music_set_volume(v * 10); }
+static int  effect_get(void)  { return ad_effect_volume() / 10; }
+static void effect_set(int v) { ad_effect_set_volume(v * 10); }
+static const Slider s_bar_music = { 11, music_get, music_set }, s_bar_effect = { 11, effect_get, effect_set };
 static const Slider s_bar_speed = { SPEEDS, speed_get, speed_set }, s_bar_hold = { SPEEDS, hold_get, hold_set },
                     s_bar_turn = { 7, ad_ff_turn_speed, ad_ff_set_turn_speed }, s_bar_battle = { 4, ad_ff_battle, ad_ff_set_battle },
                     s_bar_volume = { 11, volume_get, volume_set };
@@ -460,6 +469,8 @@ static void        d_full(int d)
     g_app_config.fullscreen = !now;
 }
 static const char *v_volume(void) { static char b[8]; snprintf(b, sizeof b, "%d", g_app_config.volume); return b; }
+static const char *v_music(void) { static char b[8]; snprintf(b, sizeof b, "%d", ad_music_volume()); return b; }
+static const char *v_effect(void) { static char b[8]; snprintf(b, sizeof b, "%d", ad_effect_volume()); return b; }
 static const char *v_ring(void)  { return on_off(ad_extra_on(AD_EXTRA_RING)); }
 static void        d_ring(int d) { (void)d; ad_extra_set(AD_EXTRA_RING, !ad_extra_on(AD_EXTRA_RING)); }
 static const char *v_hangar(void)  { return on_off(ad_extra_on(AD_EXTRA_HANGAR)); }
@@ -494,7 +505,9 @@ static const struct { const char *label; const char *(*value)(void); void (*step
     { "按住加速键的速度", v_hold, NULL, &s_bar_hold },
     { "快速跳过黑屏", v_cuts, d_cuts, NULL },
     { "全屏", v_full, d_full, NULL },
-    { "音量", v_volume, NULL, &s_bar_volume },
+    { "总音量", v_volume, NULL, &s_bar_volume },
+    { "音乐音量", v_music, NULL, &s_bar_music },
+    { "音效音量", v_effect, NULL, &s_bar_effect },
     { "机场周围补给", v_ring, d_ring, NULL },
     { "格纳库", v_hangar, d_hangar, NULL },
     { "回合开始时自动补给", v_supply, d_supply, NULL },
@@ -508,7 +521,7 @@ static const struct { const char *label; const char *(*value)(void); void (*step
     { "飞机不阻挡地面部队", v_airzoc, d_airzoc, NULL },
 };
 #define FEATURES ((int)(sizeof s_feature / sizeof *s_feature))
-#define FEATURES_LEFT 10                        /* picture, speed, sound; the rules stand in the right column */
+#define FEATURES_LEFT 12                        /* picture, speed, sound; the rules stand in the right column */
 
 double ad_menu_speed(void)
 {
@@ -521,9 +534,9 @@ double ad_menu_speed(void)
 
 /* ==== the menu ==== */
 
-enum { P_MAIN, P_SAVE, P_LOAD, P_KEYS, P_PAD, P_FEATURES, P_RESTART, P_QUIT };
-enum { M_CONTINUE, M_SAVE, M_LOAD, M_SPEED, M_KEYS, M_PAD, M_FEATURES, M_RESTART, M_QUIT, M_ROWS };
-static const char *const s_main[M_ROWS] = { "继续游戏", "即时存档", "即时读档", "游戏速度", "按键设置", "手柄设置", "功能开关", "重新启动游戏", "退出游戏" };
+enum { P_MAIN, P_SAVE, P_LOAD, P_KEYS, P_PAD, P_FEATURES, P_MUSIC, P_RESTART, P_QUIT };
+enum { M_CONTINUE, M_SAVE, M_LOAD, M_SPEED, M_KEYS, M_PAD, M_FEATURES, M_MUSIC, M_RESTART, M_QUIT, M_ROWS };
+static const char *const s_main[M_ROWS] = { "继续游戏", "即时存档", "即时读档", "游戏速度", "按键设置", "手柄设置", "功能开关", "音乐", "重新启动游戏", "退出游戏" };
 static int s_by_pad;                            /* the last input came from the pad: the help names its buttons */
 static int s_page, s_row, s_wait_key, s_open, s_changed, s_can_save;
 static const char *s_note;
@@ -539,11 +552,72 @@ static const Slider *bar_of(int row)
     return s_page == P_FEATURES ? s_feature[row].bar : s_page == P_MAIN && row == M_SPEED ? &s_bar_speed : NULL;
 }
 
+/* ==== the music page: what the band plays, and every piece to listen to ==== */
+
+enum { MU_VERSION, MU_GERMAN, MU_LISTEN, MU_STOP, MU_SET };       /* then the pieces */
+static int s_listen_original;
+static int s_direct;                            /* opened from the title menu: back closes everything */
+static const char s_only_band[] = "原版游戏没有这首曲子，只有军乐版";
+static const char s_no_band[] = "缺少 music.bin，只能播放原版";
+static const char s_not_here[] = "这个版本没有收录这首的军乐版，可以试听原版";
+/* The rows in use: a music.bin may lack pieces. What neither the band nor the game can play has no row, nor has a choice of one. */
+static int s_mu[MU_SET + AD_TUNES];
+static int mu_rows(void)
+{
+    int n = 0;
+    for (int id = 0; id < MU_SET + AD_TUNES; id++) {
+        if (id == MU_GERMAN && ad_music_german_next(1) == ad_music_german()) continue;
+        if (id >= MU_SET && !ad_music_has(id - MU_SET, 0) && !ad_music_has(id - MU_SET, 1)) continue;
+        s_mu[n++] = id;
+    }
+    return n;
+}
+static int mu_row(int id)
+{
+    int n = mu_rows();
+    for (int i = 0; i < n; i++) if (s_mu[i] >= id) return i;
+    return 0;
+}
+static const char *v_version(int original) { return original ? "原版" : "军乐版"; }
+static const char *v_german(void)
+{
+    static const char *const n[4] = { "PAX GERMANA", "Erika", "装甲兵之歌", "轮流播放" };
+    return n[ad_music_german()];
+}
+static void music_step(int d)
+{
+    int id = s_mu[s_row];
+    s_note = NULL;
+    if (id == MU_VERSION) { if (ad_music_ready()) ad_music_set_band(!ad_music_band()); else s_note = s_no_band; }
+    else if (id == MU_GERMAN) ad_music_set_german(ad_music_german_next(d));
+    else if (id == MU_LISTEN) {
+        int k = ad_music_listening();
+        if (!ad_music_ready()) { s_note = s_no_band; return; }
+        s_listen_original ^= 1;
+        if (k >= 0) { if (ad_music_has(k, s_listen_original)) ad_music_listen(k, s_listen_original); else { ad_music_listen(-1, 0); s_note = s_listen_original ? s_only_band : s_not_here; } }
+    }
+}
+static void music_accept(void)
+{
+    int id = s_mu[s_row], k = id - MU_SET;
+    s_note = NULL;
+    if (id < MU_STOP) { music_step(1); return; }
+    if (id == MU_STOP || k == ad_music_listening()) ad_music_listen(-1, 0);
+    else if (ad_music_has(k, s_listen_original)) ad_music_listen(k, s_listen_original);
+    else s_note = s_listen_original ? s_only_band : ad_music_ready() ? s_not_here : s_no_band;
+}
+
 static int rows_of(int page)
 {
+    if (page == P_MUSIC) return mu_rows();
     return page == P_MAIN ? M_ROWS : page == P_SAVE || page == P_LOAD ? SLOTS : page == P_KEYS || page == P_PAD ? KEY_ROWS + 1 : page == P_FEATURES ? FEATURES : 2;
 }
-static void go(int page, int row) { s_page = page; s_row = row; s_wait_key = 0; s_note = NULL; }
+static void go(int page, int row)
+{
+    if (s_page == P_MUSIC && page != P_MUSIC) { ad_music_listen_end(); audio_set_playback_enabled(0); }
+    if (page == P_MUSIC) { s_listen_original = !ad_music_ready(); audio_set_playback_enabled(1); ad_music_listen(-1, 0); mu_rows(); }
+    s_page = page; s_row = row; s_wait_key = 0; s_note = NULL;
+}
 
 static void row(const Page *p, int i, int x, int y, int w, const char *label, const char *value, int dim)
 {
@@ -579,12 +653,12 @@ static const char *key_name(int code)
 }
 static void paint(void)
 {
-    static const char *const title[] = { "游戏菜单", "即时存档", "即时读档", "按键设置", "手柄设置", "功能开关", "重新启动游戏", "退出游戏" };
+    static const char *const title[] = { "游戏菜单", "即时存档", "即时读档", "按键设置", "手柄设置", "功能开关", "音乐", "重新启动游戏", "退出游戏" };
     Page p = { s_px, PW, PH };
     for (int i = 0; i < PW * PH; i++) s_px[i] = 0x96000000u;
     s_hits = 0;
     int slots = s_page == P_SAVE || s_page == P_LOAD, keys = s_page == P_KEYS || s_page == P_PAD;
-    int w = slots ? 1080 : keys ? 1000 : s_page == P_FEATURES ? 1500 : s_page == P_MAIN ? 860 : 660, n = rows_of(s_page), lines = keys ? 9 : s_page == P_FEATURES ? FEATURES - FEATURES_LEFT : n;
+    int w = slots ? 1080 : keys ? 1000 : s_page == P_MUSIC ? 1360 : s_page == P_FEATURES ? 1500 : s_page == P_MAIN ? 860 : 660, n = rows_of(s_page), lines = keys ? 9 : s_page == P_FEATURES ? (FEATURES_LEFT > FEATURES - FEATURES_LEFT ? FEATURES_LEFT : FEATURES - FEATURES_LEFT) : s_page == P_MUSIC ? n - mu_row(MU_SET) : n;
     int h = 176 + lines * 54 + (slots ? 10 : 0), x = (PW - w) / 2, y = (PH - h) / 2;
     panel(&p, x, y, w, h);
     text(&p, x + 44, y + 30, title[s_page], 0xF2CE2Au, 256);
@@ -615,6 +689,16 @@ static void paint(void)
         int half = (rw - 30) / 2;
         for (int i = 0; i < n; i++)
             row(&p, i, rx + (i < FEATURES_LEFT ? 0 : half + 30), ry + (i < FEATURES_LEFT ? i : i - FEATURES_LEFT) * 54, half, s_feature[i].label, s_feature[i].value(), 0);
+    } else if (s_page == P_MUSIC) {
+        int left = 540, now = ad_music_listening();
+        for (int i = 0, at = 0; i < n; i++) {
+            int id = s_mu[i], k = id - MU_SET;
+            if (id == MU_VERSION) row(&p, i, rx, ry, left, "游戏中的音乐", v_version(!ad_music_band()), !ad_music_ready());
+            else if (id == MU_GERMAN) row(&p, i, rx, ry + 54, left, "德军的曲子", v_german(), !ad_music_band());
+            else if (id == MU_LISTEN) row(&p, i, rx, ry + 3 * 54, left, "试听版本", v_version(s_listen_original), 0);
+            else if (id == MU_STOP) row(&p, i, rx, ry + 4 * 54, left, "停止试听", NULL, now < 0);
+            else row(&p, i, rx + left + 30, ry + at++ * 54, rw - left - 30, ad_tune_name[k], k == now ? "播放中" : NULL, !ad_music_has(k, s_listen_original));
+        }
     } else {
         row(&p, 0, rx, ry, rw, "取消", NULL, 0);
         row(&p, 1, rx, ry + 54, rw, s_page == P_QUIT ? "退出，未存档的进度会丢失" : "重启，未存档的进度会丢失", NULL, 0);
@@ -623,7 +707,7 @@ static void paint(void)
                        s_page == P_PAD && !gamepad_player_connected(0) ? "没有检测到手柄" :
                        s_page == P_PAD ? "A 修改，B 返回，SELECT 固定为打开菜单" :
                        s_by_pad ? (s_page == P_MAIN || s_page == P_FEATURES ? "A 确定，B 返回，左右调整" : "A 确定，B 返回") :
-                       keys ? "回车键修改，按 Esc 返回" : s_page == P_FEATURES ? "左右键切换，按 Esc 返回" :
+                       keys ? "回车键修改，按 Esc 返回" : s_page == P_FEATURES ? "左右键切换，按 Esc 返回" : s_page == P_MUSIC ? "回车键试听或停止，左右键切换，按 Esc 返回" :
                        s_page == P_MAIN ? "左右键或鼠标调整速度" : "按 Esc 返回";
     text(&p, x + 44, y + h - 62, help, s_note ? 0xFF9A5Au : 0x9C9A78u, 256);
 }
@@ -633,6 +717,11 @@ static void step(int d)
     const Slider *b = bar_of(s_row);
     if (b) slide(b, b->get() + d);
     else if (s_page == P_FEATURES) s_feature[s_row].step(d);
+    else if (s_page == P_MUSIC) {
+        if (s_mu[s_row] < MU_STOP) music_step(d);
+        else if (s_mu[s_row] >= MU_SET && d < 0) s_row = mu_row(MU_LISTEN);
+        else if (s_mu[s_row] == MU_STOP && d > 0) s_row = mu_row(MU_SET);
+    }
     else if (s_page == P_KEYS || s_page == P_PAD) {     /* the other column */
         if (d > 0 && s_row < 8) s_row = 8 + (s_row < AD_KEY_COUNT ? s_row : AD_KEY_COUNT - 1);
         else if (d < 0 && s_row >= 8 && s_row < KEY_ROWS) s_row -= 8;
@@ -641,8 +730,8 @@ static void step(int d)
 }
 static void back(void)
 {
-    static const int from[] = { 0, M_SAVE, M_LOAD, M_KEYS, M_PAD, M_FEATURES, M_RESTART, M_QUIT };
-    if (s_page == P_MAIN) s_open = 0; else go(P_MAIN, from[s_page]);
+    static const int from[] = { 0, M_SAVE, M_LOAD, M_KEYS, M_PAD, M_FEATURES, M_MUSIC, M_RESTART, M_QUIT };
+    if (s_page == P_MAIN || (s_direct && s_page == P_MUSIC)) s_open = 0; else go(P_MAIN, from[s_page]);
 }
 static const char s_no_save[] = "只能在己方回合的地图上、没有选中单位时存档";
 static void accept(const RunnerHostMenu *m)
@@ -658,6 +747,7 @@ static void accept(const RunnerHostMenu *m)
         case M_KEYS: go(P_KEYS, 0); break;
         case M_PAD: go(P_PAD, 0); break;
         case M_FEATURES: go(P_FEATURES, 0); break;
+        case M_MUSIC: go(P_MUSIC, 0); break;
         case M_RESTART: go(P_RESTART, 0); break;
         default: go(P_QUIT, 0); break;
         }
@@ -680,6 +770,7 @@ static void accept(const RunnerHostMenu *m)
         }
         break;
     case P_FEATURES: step(1); break;
+    case P_MUSIC: music_accept(); break;
     case P_RESTART:
         if (s_row == 1) {
             audio_discard_playback();
@@ -783,16 +874,28 @@ static void run(const RunnerHostMenu *m)
     s_changed = 0;
     s_can_save = ad_state_possible();
     for (int i = 0; i < SLOTS; i++) slot_read(i);
-    go(P_MAIN, 0);
+    s_page = P_MAIN;
+    if (s_direct) go(P_MUSIC, mu_row(MU_SET)); else go(P_MAIN, 0);
     uint32_t pad = pad_menu();
+    Uint64 sound_at = SDL_GetPerformanceCounter();
+    double sound_due = 0;
+    int heard = -2;
     Uint32 repeat_at = 0;
     s_by_pad = (pad & GP_OVERLAY_BACK) != 0;
     int dirty = 1, drag = -1;                   /* row whose bar the mouse holds */
     while (s_open && *m->running) {
         if (dirty) { paint(); dump_page(); dirty = 0; }
         present(m, t);
+        if (s_page == P_MUSIC) {                /* the game stands still, its sound chips and the band go on */
+            Uint64 c = SDL_GetPerformanceCounter();
+            sound_due += (double)(c - sound_at) * 59.922743 / (double)SDL_GetPerformanceFrequency();
+            sound_at = c;
+            if (sound_due > 6) sound_due = 6;
+            for (; sound_due >= 1; sound_due -= 1) ad_music_listen_frame();
+            if (heard != ad_music_listening()) { heard = ad_music_listening(); dirty = 1; }
+        } else sound_at = SDL_GetPerformanceCounter();
         SDL_Event e;
-        if (!SDL_WaitEventTimeout(&e, 16)) e.type = SDL_FIRSTEVENT;
+        if (!SDL_WaitEventTimeout(&e, s_page == P_MUSIC ? 8 : 16)) e.type = SDL_FIRSTEVENT;
         do {
             if (e.type == SDL_FIRSTEVENT) break;
             gamepad_handle_event(&e);
@@ -853,6 +956,8 @@ static void run(const RunnerHostMenu *m)
             else if (press & GP_OVERLAY_RIGHT) step(1);
         }
     }
+    if (s_page == P_MUSIC) { ad_music_listen_end(); audio_set_playback_enabled(0); s_page = P_MAIN; }
+    s_direct = 0;
     SDL_DestroyTexture(t);
     if (s_changed && !app_config_save(m->settings_path)) fprintf(stderr, "[ADS] cannot write %s\n", m->settings_path);
 }
@@ -874,6 +979,14 @@ static void host_menu(const RunnerHostMenu *m, int request)
         slot_read(at);
         slot_toast(!s_slot[at].used ? "位置 %d 没有存档" : slot_load(at) ? "已读取位置 %d" : "位置 %d 读档失败，存档可能来自别的版本", at);
     }
+}
+
+/* From the title menu: the music page alone. */
+void ad_menu_open_music(void)
+{
+    if (!g_host_menu) return;
+    s_direct = 1;
+    g_host_menu_request = HOST_MENU_OPEN;
 }
 
 /* Every V-int: the port's keys. */

@@ -1,0 +1,10 @@
+{
+ "germana": {"name": "PAX_GERMANA_德国", "start": 3.605, "loop0": 9.28, "period": 38.04679, "passes": 2, "loop_from": 9.25, "begin": 3.855},
+ "glorious": {"name": "GLORIOUS_DAY_波兰", "start": 26.335, "loop0": 34.2719, "period": 82.2519, "passes": 1, "level": {"piccolo": -1, "snare": 0, "bass drum": -1}, "loop_from": 26.585, "begin": 26.585},
+ "marseillaise": {"name": "LA_MARSEILLAISE_法国", "start": 25.515, "loop0": 34.2794, "period": 67.20675, "passes": 1, "loop_from": 25.765, "begin": 25.765},
+ "russiana": {"name": "PAX_RUSSIANA_苏联", "start": 25.494, "loop0": 34.3902, "period": 34.8313, "passes": 2, "loop_from": 26.16, "begin": 25.744},
+ "highland": {"name": "HIGHLAND_LADDIE_英国", "start": 24.888, "loop0": 34.3612, "period": 42.2111, "passes": 2, "loop_from": 29.75, "begin": 25.138},
+ "artillery": {"name": "US_ARTILLERY_MARCH_美国", "start": 28.088, "loop0": 34.2022, "period": 28.91272, "passes": 2, "loop_from": 28.338, "begin": 28.338},
+ "italiana": {"name": "PAX_ITALIANA_意大利", "start": 27.994, "loop0": 34.386, "period": 78.3617, "passes": 1, "loop_from": 30.577, "begin": 28.244},
+ "hidden1": {"name": "片头曲", "start": 24.27, "loop0": 27.0316, "period": 16.0, "once": true, "ring": 4, "level": {"bass drum": 5, "snare": 2}, "begin": 24.5205}
+}

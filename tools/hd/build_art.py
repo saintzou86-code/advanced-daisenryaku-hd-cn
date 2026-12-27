@@ -417,8 +417,8 @@ def intro_art():
 
 
 def menu_letters():
-    """One image per character of the texts in ad_menu.c, plus ASCII (names of keys, dates)."""
-    source = (ROOT / "recomp" / "game" / "ad_menu.c").read_text(encoding="utf-8")
+    """One image per character of the texts in ad_menu.c and ad_music.c, plus ASCII (names of keys, dates)."""
+    source = "".join((ROOT / "recomp" / "game" / f).read_text(encoding="utf-8") for f in ("ad_menu.c", "ad_music.c"))
     chars = {chr(c) for c in range(32, 127)} | {c for c in source if ord(c) > 0x2000}
     font = ImageFont.truetype(str(ART / "NotoSansSC-Medium.otf"), 28)
     for char in sorted(chars):

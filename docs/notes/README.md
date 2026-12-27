@@ -19,6 +19,7 @@ GitHub issues; `../status.md` says what exists.
 | `hd-graphics.md` | HD presentation, tile pack, typeface text, art pipeline |
 | `hd-art.md` | full-colour map and battle art, Chinese names and labels, shadows |
 | `sound.md` | Z80 driver, timers |
+| `music.md` | the band's music: which piece plays where, how the program plays it, how the recordings are made |
 | `saving.md` | SRAM, save file, slot format, system menu |
 | `phases.md` | whose turn / battle in RAM, automatic fast-forward |
 | `controls.md` | keys, pad layout, fast-forward, recording |

@@ -816,6 +816,8 @@ START_YEARS = range(1939, 1947)
 START_LABEL = "CAMPAIGN START"
 # right after them: the title menu's last row, which ends the game (docs/notes/menu.md)
 QUIT_LABEL = "QUIT GAME"
+# and after that the row that opens the port's music page
+MUSIC_LABEL = "BGM TEST"
 
 
 def apply_extra(rom, jp, strings, big, small, ext, pos):
@@ -849,6 +851,9 @@ def apply_extra(rom, jp, strings, big, small, ext, pos):
     rom[pos] = len(QUIT_LABEL) - 1
     rom[pos + 1:pos + 1 + len(QUIT_LABEL)] = bytes(FIXED_CODES[c] for c in QUIT_LABEL)
     pos += 1 + len(QUIT_LABEL)
+    rom[pos] = len(MUSIC_LABEL) - 1
+    rom[pos + 1:pos + 1 + len(MUSIC_LABEL)] = bytes(FIXED_CODES[c] for c in MUSIC_LABEL)
+    pos += 1 + len(MUSIC_LABEL)
     return pos
 
 

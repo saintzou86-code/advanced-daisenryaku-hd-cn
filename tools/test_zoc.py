@@ -309,7 +309,7 @@ def switch():
         arena(g, (TANK, start), [(BOMBER, bomber)], SEA, lane(ROAD))
         for step, want in ((None, True), ("off", False), ("on", True)):
             if step:
-                key("ESC", "UP", "UP", "UP", "ENTER", "UP", "ENTER", "ESC", "ESC", after=.3)
+                key("ESC", "UP", "UP", "UP", "UP", "ENTER", "UP", "ENTER", "ESC", "ESC", after=.3)
                 kept = (g.folder / "ad-port.ini").read_text()
                 assert f"air_no_zoc = {step}" in kept, kept
             shown = bright(reach_map(g, start))

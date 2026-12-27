@@ -21,7 +21,7 @@ Source: <https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn>
 
 Full-colour HD art and its renderer, Simplified Chinese translation (translated and proofread by Claude Opus 5.6 from the Japanese
 original) and fonts, the card on the title menu, minimap, mouse, Esc menu, save states, the optional
-rules, framework patches 0016 to 0023, build and packaging on Windows.
+rules, the music of a military band, framework patches 0016 to 0024, build and packaging on Windows.
 
 ## segagenesisrecomp
 
@@ -46,6 +46,7 @@ The full texts are in the folder `licenses` of the release.
 | xxHash | Yann Collet | BSD-2-Clause | `xxHash.txt` |
 | rbengine | retcomm-rbengine contributors | MIT | `rbengine.txt` |
 | gba-recomp (audio check, colour core) | Jrickey | MIT or Apache-2.0, used under MIT | `gba-recomp.txt` |
+| stb_vorbis | Sean Barrett | public domain or MIT | `stb_vorbis.txt` |
 
 ## Typefaces
 
@@ -55,6 +56,15 @@ The program, the ROM patch and the art hold pictures of letters, not the font fi
   (`tools/hd/fonts/OFL.txt`; in a release `licenses/NunitoSans-OFL.txt`): Latin text.
 - **Noto Sans SC**, Copyright 2014-2021 Adobe, with Reserved Font Name 'Source', SIL Open Font License 1.1
   (`art/hd/OFL-NotoSansSC.txt`; in a release `licenses/NotoSansSC-OFL.txt`): Chinese text.
+
+## Music
+
+`music.bin` holds recordings made for this version with the scripts in `tools/music`: the title and the tunes of the seven armies (rights: see "The
+game"). The instruments:
+
+- **VSCO 2 Community Edition**, Versilian Studios, CC0 1.0 (`licenses/VSCO2-CE.txt`): brass, reeds, drums.
+- **MuseScore_General / FluidR3**, Copyright (c) 2000-2002, 2008 Frank Wen, 2014-17 Michael Cowgill, 2018-19 S. Christian Collins, MIT
+  (`licenses/MuseScore_General.txt`): the bagpipe.
 
 ## Art
 

@@ -33,9 +33,9 @@ count − 1, then glyph codes; digits 0–9, blank `$14`, A = `$15` …).
 `$FFCDE7` = 1 when SRAM `$20FFF9` = 'A' and `$20FFFB` = 'C'; `$005FDA` toggles it and writes
 both bytes (`saving.md`), then `bra $5F50` back into the list.
 
-**Added rows "CAMPAIGN START 1939" and "QUIT GAME"** (tr): inserted as records 4 (ID 8, campaign
+**Added rows "CAMPAIGN START 1939", "BGM TEST" and "QUIT GAME"** (tr; BGM TEST stands between the two, ID 10, its text behind "QUIT GAME", and opens the port's music page, `music.md`): inserted as records 4 (ID 8, campaign
 start year, `campaign.md`) and 5 (ID 10), later records one row down with their IDs + 2,
-`$CD30` = 5; the cursor wraps from QUIT GAME to CONTINUE, the `$0FA000` entry stays out of reach. Text = one of eight strings "CAMPAIGN START 1939" … "1946"
+`$CD30` = 6; the cursor wraps from QUIT GAME to CONTINUE, the `$0FA000` entry stays out of reach. Text = one of eight strings "CAMPAIGN START 1939" … "1946"
 from the translation build (pointer at `$101FF4`, all of one length, which the port reads from
 the first length byte; 19 characters end at column 35 of 40), "QUIT GAME" right after them,
 Draw = `$6026`, Action = `$5FDA` for both. QUIT GAME pushes SDL's quit event: the runner ends

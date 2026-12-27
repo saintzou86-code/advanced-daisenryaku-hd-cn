@@ -42,6 +42,10 @@
 - 鼠标、键盘和手柄，按键可以在 Esc 菜单里修改。
 - 10 个快速存档位置、可调速度、敌方回合加速、一键全自动执行、超出移动范围时直接设定行军目标。
 
+**音乐**
+- 片头曲和各国的曲子由军乐队重新演奏：旋律取自游戏自己的数据，乐器是真实采样，英国的《Highland Laddie》用风笛。可以随时换回原版音色。
+- 片尾曲保持原版。标题菜单里有“BGM 试听”；总音量、音乐和音效可以分开调。
+
 **规则开关**（Esc →“功能开关”，可以随时切换）
 
 | 开关 | 默认 | 作用 |
@@ -65,7 +69,7 @@
 需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。目前只提供 Windows 版。
 
 1. 从[本仓库的 Releases](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/releases)下载
-   `AD-HD-CN-v0.1.1-windows-x64.zip`，解压到任意文件夹。
+   `AD-HD-CN-v0.1.2-windows-x64.zip`，解压到任意文件夹。
 2. 准备日版 Rev A 的 ROM：1,048,576 字节，CRC32 `E0D5E18A`，未压缩的 `.md` 或 `.bin`。
 3. 启动 `Advanced Daisenryaku HD CN.exe`，选择 ROM。只问一次；补丁打在副本上，不修改你的文件。
 

@@ -99,7 +99,7 @@ def main():
         assert zoom, "LB: size of the map"
         pad("LT+", after=.4)
         assert said("速度 2x") == 1
-        pad(*["LT+"] * 4, after=.3)
+        pad(*["LT+"] * 4, hold=.4, after=.3)          # held longer than .2 s: "unlimited" looks at the pad five times a second
         assert said("速度 1x") == 1
         f, start = frame(), time.time()
         pad.set("RT+")

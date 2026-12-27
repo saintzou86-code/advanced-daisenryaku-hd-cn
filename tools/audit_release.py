@@ -25,9 +25,9 @@ LAUNCHER = "Advanced Daisenryaku HD CN.exe"
 NAMES = re.compile(r"\.(md|gen|smd|srm|state|bmp|log|toml|pdb|map|replay.*|sav|zip)$|^(ad-port|debug)\.ini$|^GenesisRecomp|^rom-source|^ramdump", re.I)
 ALLOWED = {"THIRD-PARTY-LICENSES.md"}
 MAIL = re.compile(rb"[A-Za-z0-9._%+-]{2,40}@[A-Za-z0-9-]{2,40}\.(?:com|org|net|de|cn|io)\b")
-NEEDED = [LAUNCHER, "ADRecomp.exe", "SDL2.dll", "translation.bps", "pack.bin", "art.bin", "settings.ini", "LICENSE.txt", "NOTICE.txt",
+NEEDED = [LAUNCHER, "ADRecomp.exe", "SDL2.dll", "translation.bps", "pack.bin", "art.bin", "music.bin", "settings.ini", "LICENSE.txt", "NOTICE.txt",
           "使用说明.txt", "licenses/SDL2.txt", "licenses/ymfm.txt", "licenses/NotoSansSC-OFL.txt", "licenses/NunitoSans-OFL.txt",
-          "licenses/segagenesisrecomp-LICENSE.txt", "licenses/segagenesisrecomp-PERMISSIONS.txt", "licenses/THIRD-PARTY-LICENSES.md"]
+          "licenses/segagenesisrecomp-LICENSE.txt", "licenses/segagenesisrecomp-PERMISSIONS.txt", "licenses/THIRD-PARTY-LICENSES.md", "licenses/stb_vorbis.txt", "licenses/VSCO2-CE.txt", "licenses/MuseScore_General.txt"]
 
 
 def contents(path):

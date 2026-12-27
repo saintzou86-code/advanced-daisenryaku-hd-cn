@@ -299,6 +299,8 @@ More steps: `Z:name` dumps the 8 KiB Z80 RAM (sound driver), `ZS` prints the Z80
 - `sea_sheets.py --out DIR [--build FOLDER --art FILE] [FIGHT ...]`: sea battles of every ship and weather, original and HD side by side.
 - `hd/titlecard.py`: the card above the title menu for the art file; `--sheet FILE.png` shows the designs that were compared. `test_titlecard.py
   [--old BUILD_FOLDER]`: the card in every language and on every row, where it must not be, mouse, RAM (`docs/notes/menu.md`, "Title card").
+- `test_music.py [name ...]`: the band's music, volumes, listening page, title and ending: records what the program sends to the speakers.
+- `music/`: from the game's writes to the sound chips to `build/hd/music.bin` (`docs/notes/music.md`).
 - `test_hangar.py [name ...]`: the hangar; `large` fills it with 250 units (long list, saves, save state). `test_rewards.py`: rewards for campaign maps, won at once by `AD_CHEAT=1` (`docs/notes/campaign.md`).
 - `test_zoc.py [name ...]`: zones of control of aircraft; the shown reach against a flood of its own, moves, fog, march, the computer, the Esc menu row (opens a window).
 - `test_raise.py [case ...] [--out DIR]`: real distant shots; poses, step by step, and the flash at the raised mouth.

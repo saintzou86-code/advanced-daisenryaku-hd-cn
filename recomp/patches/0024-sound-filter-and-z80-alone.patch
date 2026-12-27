@@ -1,0 +1,108 @@
+From 14ad459e05a2ced83645877edd7d55df7daa5e66 Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 02:17:49 -0800
+Subject: [PATCH] Sound for games: a filter for writes to the chips, frames of
+ the Z80 alone
+
+---
+ runner/audio/event_queue.c     |  9 +++++++++
+ runner/audio/event_queue.h     |  5 +++++
+ runner/video/genesis_machine.c | 27 +++++++++++++++++++++++++++
+ runner/video/genesis_machine.h |  5 +++++
+ 4 files changed, 46 insertions(+)
+
+diff --git a/runner/audio/event_queue.c b/runner/audio/event_queue.c
+index f22e787..a2d32dd 100644
+--- a/runner/audio/event_queue.c
++++ b/runner/audio/event_queue.c
+@@ -121,8 +121,17 @@ int audio_event_cosim_hist(uint64_t *out_idx, uint32_t *out_stamp, uint32_t *out
+ }
+ #endif /* GENESIS_COSIM */
+ 
++int (*g_audio_write_filter)(uint32_t cycle_stamp, uint8_t port, uint8_t *value);
++
+ void audio_event_push(uint32_t cycle_stamp, uint8_t port, uint8_t value)
+ {
++    static int s_in_filter;
++    if (g_audio_write_filter && !s_in_filter) {
++        s_in_filter = 1;
++        int keep = g_audio_write_filter(cycle_stamp, port, &value);
++        s_in_filter = 0;
++        if (!keep) return;
++    }
+ #ifdef GENESIS_COSIM
+     hist_record(cycle_stamp, port, value);
+ #endif
+diff --git a/runner/audio/event_queue.h b/runner/audio/event_queue.h
+index 0615596..392ab80 100644
+--- a/runner/audio/event_queue.h
++++ b/runner/audio/event_queue.h
+@@ -33,6 +33,11 @@ typedef struct AudioEvent {
+ /* Push one event. Safe to call from anywhere inside the game fiber. */
+ void audio_event_push(uint32_t cycle_stamp, uint8_t port, uint8_t value);
+ 
++/* A game may change or drop what is written to the sound chips, e.g. to give music and effects their own
++ * volumes. Called for every write before it is queued; returns 0 to drop it. It may push writes of its own
++ * (they do not come back to it). NULL = every write as it is. */
++extern int (*g_audio_write_filter)(uint32_t cycle_stamp, uint8_t port, uint8_t *value);
++
+ /* Drain iterator. Returns 1 if *out was filled, 0 if queue empty.
+  * Call repeatedly until it returns 0 to walk the frame's events in order. */
+ int  audio_event_pop(AudioEvent *out);
+diff --git a/runner/video/genesis_machine.c b/runner/video/genesis_machine.c
+index b6cddd8..e04f35c 100644
+--- a/runner/video/genesis_machine.c
++++ b/runner/video/genesis_machine.c
+@@ -756,6 +756,33 @@ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+     if (!g_sound_hold) g_snd_frame++;   /* [SND-TRACE] and the YM timers' clock */
+ }
+ 
++uint16_t machine_z80_ix(void)
++{
++#ifdef GENESIS_Z80_RECOMP
++    return g_z80.ix;
++#else
++    return g_machine.z80.ix;
++#endif
++}
++
++void machine_run_sound_frame(void)
++{
++    GenesisMachine *m = &g_machine;
++    for (int line = 0; line < LINES_TOTAL; line++) {
++        s_line_base = (uint32_t)line * MASTER_PER_LINE;
++        s_z80_off = 0;
++        step_z80(m, Z80_PER_LINE);
++        if (line == 224) {
++#ifdef GENESIS_Z80_RECOMP
++            z80_recomp_assert_irq();
++#else
++            m->z80.int_pending = 1;
++#endif
++        }
++    }
++    g_snd_frame++;                      /* the YM timers' clock */
++}
++
+ void machine_run_frame(GenesisScanlineSink sink, void *user)
+ {
+     machine_run_frame_ex(sink, user, NULL);
+diff --git a/runner/video/genesis_machine.h b/runner/video/genesis_machine.h
+index 2e47209..f0e7385 100644
+--- a/runner/video/genesis_machine.h
++++ b/runner/video/genesis_machine.h
+@@ -82,6 +82,11 @@ int    machine_rb_load(const void *src, size_t len);
+ /* Run one full frame: per scanline, advance the 68K (fiber), step the Z80, tick
+  * the VDP, deliver interrupts, and emit active scanlines via `sink`. */
+ void machine_run_frame(GenesisScanlineSink sink, void *user);
++/* One frame of the Z80 alone, with its vertical interrupt: the 68K and the picture stand still. For a host menu that
++ * plays the cartridge's music; the caller drains the chips afterwards (audio_mixer_drain). */
++void machine_run_sound_frame(void);
++/* IX of the Z80, for a sound driver that keeps the channel it works on there. */
++uint16_t machine_z80_ix(void);
+ void machine_run_frame_ex(GenesisScanlineSink sink, void *user,
+                           const GenesisScanlineProducer *producer);
+ 
+-- 
+2.56.1.windows.2
+

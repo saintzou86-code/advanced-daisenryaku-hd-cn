@@ -119,6 +119,15 @@ kind = "game_hook"
 addr = 0x00857E
 kind = "game_hook"
 
+# The title and the ending write their music command to the driver themselves (ad_music.c): the instructions after it.
+[[widescreen_site]]
+addr = 0x000B94
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x001A52
+kind = "game_hook"
+
 [[widescreen_site]]
 addr = 0x008584
 kind = "game_hook"

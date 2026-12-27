@@ -9,6 +9,7 @@
  */
 #include "ad_extra.h"
 #include "ad_menu.h"
+#include "ad_music.h"
 #include "game_spec.h"
 #include "genesis_host_mem.h"
 #include "genesis_runtime.h"
@@ -624,6 +625,15 @@ static uint32_t quit_text(void)
     return g_rom[q] < 19u ? q : 0;
 }
 
+/* "BGM TEST", right after that: opens the port's music page. */
+static uint32_t music_text(void)
+{
+    uint32_t q = quit_text();
+    if (!q) return 0;
+    q += g_rom[q] + 2u;
+    return g_rom[q] < 19u ? q : 0;
+}
+
 /* Our record in the RAM table, or the terminator's place when it is not there yet. */
 static uint8_t *title_row(int *found, unsigned *last_id)
 {
@@ -657,7 +667,7 @@ static void title_insert(int at, unsigned id, uint32_t text)
     put32(r + 10, AD_SITE_TITLE_ACTION);
 }
 
-/* Our rows go in as the fifth (start year) and sixth (QUIT GAME): $FFCD30 (3) is the last row
+/* Our rows go in as the fifth (start year), sixth (BGM TEST) and seventh (QUIT GAME): $FFCD30 (3) is the last row
  * the cursor reaches, and the longer table $005F92 keeps an entry beyond it (the program at
  * $0FA000) that must stay out of reach. */
 static void title_append_row(void)
@@ -667,8 +677,9 @@ static void title_append_row(void)
     start_year_init();
     title_insert(4, 0x08, start_texts() + start_stride() * (unsigned)s_start_year);
     unsigned rows = 4;
-    if (quit_text()) { title_insert(5, 0x0A, quit_text()); rows = 5; }
-    g_ram[0xCD30] = 0x00; g_ram[0xCD31] = (uint8_t)rows;    /* last row: 3 -> 4 or 5 */
+    if (music_text()) title_insert((int)++rows, 0x0A, music_text());
+    if (quit_text()) { rows++; title_insert((int)rows, 2u * rows, quit_text()); }
+    g_ram[0xCD30] = 0x00; g_ram[0xCD31] = (uint8_t)rows;    /* last row: 3 -> 6 */
 }
 
 static void campaign_start_date(void)
@@ -743,6 +754,12 @@ static int ad_instruction_hook(uint32_t pc)
             snprintf(buf, sizeof buf, "%d", 1939 + s_start_year);
             ad_port_store("campaign_start", buf);
             g_ram[0xCDE7] ^= 1u;                    /* the eori that follows undoes this */
+            s_title_sram[0] = m68k_read8(0x20FFF9u);
+            s_title_sram[1] = m68k_read8(0x20FFFBu);
+            s_title_undo = 1;
+        } else if (music_text() && (g_cpu.A[1] & 0xFFFFFFu) == music_text()) {
+            ad_menu_open_music();
+            g_ram[0xCDE7] ^= 1u;
             s_title_sram[0] = m68k_read8(0x20FFF9u);
             s_title_sram[1] = m68k_read8(0x20FFFBu);
             s_title_undo = 1;
@@ -845,6 +862,7 @@ static int ad_instruction_hook(uint32_t pc)
         ad_frame_vint();
         ad_hd_vint();
         ad_menu_vint();
+        ad_music_vint();
         return 0;
     case AD_SITE_SCROLL_A:
     case AD_SITE_SCROLL_B:
@@ -857,9 +875,12 @@ static int ad_instruction_hook(uint32_t pc)
         return 0;
     case AD_SITE_FRAME_STEP:
         return ad_mapzoom_frame_step(s_in_view_scroll);       /* 1 = implicit RTS */
+    case 0x000B94u: ad_music_command(0x81u); return 0;
+    case 0x001A52u: ad_music_command(0x82u); return 0;
     case AD_SITE_SOUND_CMD: {
         /* Bus held: $A01C0A still holds a command the Z80 has not read, if any. */
         uint8_t cmd = (uint8_t)g_cpu.D[0], pending = glue_peek8(0xA01C0Au);
+        ad_music_command(cmd);
         static int log = -1;
         if (log < 0) log = getenv("AD_SND_LOG") && atoi(getenv("AD_SND_LOG")) > 0;
         if (log) {
