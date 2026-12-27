@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import hd_battle as h
 from hd_session import session
 from test_extras import ARMIES, MOVE, PLAIN, go, own_units, pick, rows
-from test_hangar import DEPLOY, TANK, TEXT as TEXT_STORE, TOWN, change_map, close, end_turn, first, ground, load, menu, place, record, save, shot
+from test_hangar import DEPLOY, TANK, TEXT as TEXT_STORE, TOWN, change_map, close, end_turn, first, ground, load, menu, opened, place, record, save, shot
 from test_vehicles import DISMOUNT, FULL, MAN, MERGE, MOUNT, OPEL, ROM, TYPES, ammo_of, fuel_of, number, ready, word
 
 BUY, SUPPLY, ATTACK_ROW = 0x2FFE50, 0x00E38C, 1
@@ -54,10 +54,13 @@ def buy():
         shot(g, "gun-list")
         g.press("A", after=260)
         now, gun = g.mem(addr, 24), types[0]
-        assert number(now) == MAN and now[23] == (gun - 574) << 4 and now[4] & 0x80 and now[5] == 9, now.hex()
+        assert number(now) == MAN and now[23] == (gun - 574) << 4 and not now[4] & 0x80 and now[5] == 9, now.hex()
         assert now[8] == ammo_of(gun)[0] and now[6:8] == ammo_of(MAN)[:2], now.hex()
         assert money(g) == 5000 - price(gun) * (ROM[TYPES + 34 * gun + 18] & 15)
-        print("buy: guns", types, "- bought", gun, "for", 5000 - money(g), "ok")
+        left = [r[1] for r in rows(g)]
+        assert opened(g) and {MOVE, 0x00D3BC} <= set(left), [hex(r) for r in left]
+        shot(g, "gun-bought")
+        print("buy: guns", types, "- bought", gun, "for", 5000 - money(g), "- the unit can still act ok")
     with session(start="5", env={"AD_FEATURES": "vehicle"}) as g:
         at, addr = place(g), first(g)[0]
         ground(g, at, TOWN)

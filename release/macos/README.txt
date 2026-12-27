@@ -1,8 +1,8 @@
 Advanced Daisenryaku HD CN for the Mac
 ======================================
 
-Unofficial, modified version of hexporter's port; not affiliated with him, Matthew Stanley, SEGA or
-SystemSoft. Source and issues: https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn
+Unofficial, modified version of hexporter's port. The original game is copyright of SEGA and SystemSoft.
+Source and issues: https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn
 
 A native port of "Advanced Daisenryaku - Deutsch Dengeki Sakusen" (Sega Mega Drive, 1991) with
 HD art and a Chinese translation. Version @VERSION@ (build @BUILD@), Apple silicon, macOS @MIN_MACOS@ or newer.

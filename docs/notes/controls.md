@@ -65,16 +65,18 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.
   Whether the goal can be reached is asked with the march's own flood (`$0193E2`, limit = the unit's fuel);
   `$FF4000`-`$FF7FFF` is put back afterwards, so Cancel returns to the same choice.
 - **Hangar** (`hangar`, default off; needs the 3 MiB image): the last row of the unit's command menu,
-  "格纳", takes the unit off the map and frees its slot, so it does not count against the unit limit. The game's
+  "格纳", before or after moving, takes the unit off the map and frees its slot, so it does not count against the unit limit. The game's
   own Deploy (`$010502`) sends it out again from the next day on: it costs nothing, needs a free slot, and the
   unit has then acted. Nothing is repaired or refuelled, also not at a map change.
   - **When the row appears:** the hex can produce the unit's kind (`$0101A8`; type byte `+$18` bits 0-1: 0/1
     ground, 2 aircraft, 3 ships), the unit has not acted (`+4` bit 7), carries nothing (bit 5, `+$A`-`+$D`), is
-    not carried (bit 4), and fewer than 250 units are stored. Supply (bit 6) does not count as acting.
+    not carried (bit 4), and fewer than 250 units are stored. Supply (bit 6) does not count as acting. After moving, the new hex
+    counts; the row is missing on the hex of a transport the unit could board. An aircraft that has flown pays the least fuel
+    of a turn (`$00C9C2`), as with "wait".
   - **Sending out:** the menu of an empty production hex (`$00F76C`) always has the row "出击" (the game's Deploy
     under another word) while the switch is on: `$00F73A` sets its condition bit, `$00F75A` swaps the table. With
     nothing to send, `$010502` shows a message with the reason instead of an empty list.
-  - **Hooks:** `$00A7E8` appends the row to `$FFE420`, `$00A7FC` stores, `$0105FC` appends the units to the
+  - **Hooks:** `$00A7E8` (after moving `$00A90E`) appends the row to `$FFE420`, `$00A7FC` (`$00A922`) stores, `$0105FC` appends the units to the
     game's list `$FFEC00`, `$01051E` moves the chosen one into the first free slot; `$006088` / `$0060EA` (new
     game) and `$00B616` (army beaten) empty the store. These three work with the switch off too, and write
     only when units are stored.
@@ -108,7 +110,8 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.
   A refit shares the routine and restores the unit's own experience afterwards, as before.
 - **Vehicles of units** (`unit_vehicles`, default off), `tools/test_vehicles.py`: infantry (633-670) and towed guns
   (575-618, 685) buy a vehicle (560-570) where the hex produces ground units, row "载具"; it takes no unit slot.
-  "上车" / "下车", before or after moving, change the unit's type on the spot. All three end the unit's turn.
+  "上车" / "下车", before or after moving, change the unit's type on the spot and end its turn. Buying does not: as after the
+  game's weapon change (`$00E258`) the unit's menu opens again (`$00A638`), also when nothing was bought.
   - **Record:** `+$17` (unused by the game, in its saves): 0 none, 1-11 on foot with vehicle 559 + n, `$80` + n riding
     (n = its own type, `foot_type`). Fuel and ammunition of the other half: 28 spare bits of `+$A`-`+$D`, whose bit 7
     stays set = no passenger. Strength and experience are common. A replaced loss costs the price of both
@@ -128,7 +131,7 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.
   for the near weapons of classes 21-23 and 25. Without moving and when attacked they keep their values. Weapons of range 2 and more stay refused after moving (`$00D436`), so
   21-23 have only those near weapons. Class 19 could always attack and is unchanged. The computer does not use it.
 - **Anti-tank guns of infantry** (`infantry_guns`, default off), `tools/test_guns.py`: infantry buys a towed anti-tank
-  gun (class 29, developed, of its nation) where the hex produces ground units, row "配炮"; buying ends its turn. Another
+  gun (class 29, developed, of its nation) where the hex produces ground units, row "配炮"; as with a vehicle, buying does not end its turn. Another
   type can be bought later and replaces it. Strength, experience and speed are the infantry's.
   - **Record:** `+$17` bits 4-6 = number of the gun within the nation (`gun_type`), while riding bits 25-27 of the spare
     bits; in the hangar the unused upper bits of the first two ammunition counts.

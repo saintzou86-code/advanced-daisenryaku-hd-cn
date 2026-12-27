@@ -5,10 +5,11 @@
 1991 年 Mega Drive 游戏《大战略：德意志闪电战》（Advanced Daisenryaku: Deutsch Dengeki Sakusen）的
 非官方 Windows 重制版，带高清画面、简体中文译文和可选的规则改进。
 
-- **这是修改版（fork）。** 它基于 hexporter 的
+- **这是独立维护的修改版。** 它基于 hexporter 的
   [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku)（原生移植和英、德、法、西译文）
   和 Matthew Stanley 的 [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp)（静态重编译框架）。
-  本项目与这两位作者、SEGA 和 SystemSoft 均无关系，也未得到他们的认可。
+- **原版游戏的版权和商标归 SEGA、SystemSoft 所有。**
+- **不跟随上游更新。** 本版以上游 0.1.2 为基础，之后单独开发，版本号也单独计算；上游的新版本不会自动合并进来。
 - **不含游戏 ROM。** 需要你自备日版卡带的 ROM。
 - **免费发布，禁止商用**，许可证为 PolyForm Noncommercial 1.0.0。转载请保留作者署名；如果你是花钱买的，请退款。
 - **问题请报到[本仓库的 Issues](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/issues)**，不要报到上游。
@@ -47,7 +48,7 @@
 |---|---|---|
 | 战役过关奖励 | **开** | 战役获胜得到一个缴获的单位（少数地图没有） |
 | 飞机不阻挡地面部队 | **开** | 敌方飞机不再挡住地面部队和舰船 |
-| 格纳库 | 关 | 单位可以收起并在以后出击，最多 250 个，不占名额 |
+| 格纳库 | 关 | 单位可以收起（移动后也可以）并在以后出击，最多 250 个，不占名额 |
 | 名额只限出击部队 | 关 | 没有出击的单位不占名额 |
 | 机场周围补给 | 关 | 飞机在机场旁边一格也能补充燃料和弹药 |
 | 回合开始时自动补给 | 关 | 能补给的单位自动补给，价格和条件不变 |
@@ -126,21 +127,23 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Rom "日版 ROM 的路
 - **Matthew Stanley**：segagenesisrecomp。
 - **Nebelwurfer HQ**：2002 年的英文菜单补丁，上游英文译文的参考。
 
-游戏的商标和版权属于各自的权利人。本仓库和发布包不含 ROM。发布的程序含有由游戏代码翻译成的机器码，补丁含有改动过的数据；
+原版游戏的版权和商标归 SEGA、SystemSoft 所有。本仓库和发布包不含 ROM。发布的程序含有由游戏代码翻译成的机器码，补丁含有改动过的数据；
 上述许可不授予原游戏的任何权利。
 
 ---
 
 ## English
 
-**大战略 非官方高清重制版** (Advanced Daisenryaku HD CN) is an unofficial, modified version (fork) of hexporter's
+**大战略 非官方高清重制版** (Advanced Daisenryaku HD CN) is an unofficial, independently maintained modified version of hexporter's
 [advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku), the native port of the 1991 Mega Drive strategy game,
-built with Matthew Stanley's [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp). Not affiliated with or endorsed
-by either of them, SEGA or SystemSoft. Free and non-commercial (PolyForm Noncommercial 1.0.0).
+built with Matthew Stanley's [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp). The original
+game is copyright and trademark of SEGA and SystemSoft. Free and non-commercial (PolyForm Noncommercial 1.0.0).
+
+It is based on upstream 0.1.2 and developed separately since, with version numbers of its own; it does not follow upstream's releases.
 
 **No ROM included:** you need your own dump of the Japanese cartridge, Rev A (1,048,576 bytes, CRC32 `E0D5E18A`).
 
-What this fork adds:
+What this version adds:
 
 - full-colour HD art for the map, battles and all 690 units (F10 shows the original pixels), and a minimap;
 - a Simplified Chinese translation of our own, translated and proofread by Claude Opus 5.6 from the Japanese original;

@@ -1,7 +1,7 @@
 # Release: the Mac app
 
 The Windows counterpart (a zip with `Advanced Daisenryaku HD CN.exe`, `tools/package.ps1`) follows the same rules and is
-described in `windows.md`; it is the only one this fork publishes. **The Mac scripts are upstream's with this fork's names, licences,
+described in `windows.md`; it is the only one this version publishes. **The Mac scripts are upstream's with this version's names, licences,
 art file and Chinese as the first language; they have not been run since. "Checks done" below is upstream's.**
 
 One command, `tools/release.sh`, builds `build/release/Advanced Daisenryaku HD CN.app` and a zip of it.
@@ -105,7 +105,7 @@ rewritten to `@executable_path/../Frameworks/…`.
    (`spctl`: rejected) until the player right-clicks → Open; a Developer ID and notarization
    need a paid Apple developer account.
 3. **Licences:** upstream's `LICENSE` with its `Required Notice` line goes into every package unchanged, `NOTICE.md` names the
-   changes of this fork and every component. The framework's `LICENSE.md`, `PERMISSIONS.md` and `THIRD-PARTY-LICENSES.md` go beside
+   changes of this version and every component. The framework's `LICENSE.md`, `PERMISSIONS.md` and `THIRD-PARTY-LICENSES.md` go beside
    it, and since the last one is a table only, the full texts of the components in the binaries too (Windows: folder `licenses`;
    two that are no files in the framework are in `release/common/licenses`). Its `RELEASING.md` checklist is met: native target
    only, no recompiler tool, no ROM/saves/logs, trace options off, guide with bring-your-own-ROM and the address of the source.

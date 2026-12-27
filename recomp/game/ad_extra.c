@@ -562,7 +562,8 @@ static int vehicle_buy(void)
     return 1;
 }
 
-/* $00A7FC / $00A922: a row was chosen, A1 = its text. */
+/* $00A7FC / $00A922: a row was chosen, A1 = its text. Buying goes on like the game's weapon change ($00E258): the unit
+ * has not acted, and $00A638 opens its menu again, also when nothing was bought. */
 static int vehicle_chosen(void)
 {
     uint32_t text = g_cpu.A[1] & 0xFFFFFFu;
@@ -575,16 +576,19 @@ static int vehicle_chosen(void)
         call(0x00F948u);
         s_buyer = 0;
         put16(R_UNIT_PTR, 0xFFFF); put16(R_UNIT_PTR + 2, at);
-        if (!s_bought) return 1;
-        if (s_wants_gun) {
+        if (s_bought && s_wants_gun) {
             unsigned n = 1;
             while (n < 7 && gun_type(type_of(u), n) != s_bought) n++;
             u[23] = (uint8_t)((u[23] & 15) | n << 4);
             gun_load(u);
-        } else {
+        } else if (s_bought) {
             u[23] = (uint8_t)((u[23] & 0x70) | (s_bought - V_FIRST));
             spare_set(u, V_FULL);
         }
+        call(0x00CA90u);                        /* type and working copy of the unit, as after "supply" */
+        g_cpu.A[0] = 0x00A638u;                 /* the hook's instruction is jmp (a0) */
+        g_cpu.A[1] = text;
+        return 0;
     } else if (text == TEXT_MOUNT) vehicle_mount(u);
     else vehicle_dismount(u);
     put16(0xCD10, type_at(type_of(u)) >> 16); put16(0xCD12, type_at(type_of(u)) & 0xFFFFu);
@@ -727,7 +731,7 @@ static unsigned free_slot(void)                 /* of the army on turn, 0 = none
     return 0;
 }
 
-/* $00A7E8: the unit's command menu is in the list, D0 = rows. */
+/* $00A7E8 / $00A90E: the unit's command menu before and after moving is in the list, D0 = rows. */
 static void hangar_row(void)
 {
     const uint8_t *u = &g_ram[rw(R_UNIT_PTR + 2)];
@@ -741,15 +745,17 @@ static void hangar_row(void)
     unsigned site = g_cpu.D[0];
     g_cpu = cpu;
     if (!(site >> kind_of(u) & 1u)) return;
+    if (g_ram[R_ORDER] && (g_ram[R_REACH + 64u * (u[0] & 63u) + (u[1] & 63u)] & 2)) return;    /* on another unit's hex, to board it */
     add_row(TEXT_STORE, 0);
 }
 
-/* $00A7FC: a row was chosen, A1 = its text. */
+/* $00A7FC / $00A922: a row was chosen, A1 = its text. */
 static int hangar_store(void)
 {
     if ((g_cpu.A[1] & 0xFFFFFFu) != TEXT_STORE) return 0;
     uint8_t *u = &g_ram[rw(R_UNIT_PTR + 2)];
-    int n = store_count();
+    int n = store_count(), moved = g_ram[R_ORDER];
+    if (moved) call(0x00C9C2u);                 /* the least fuel of an aircraft that has flown, as with "wait" */
     if (riding(u)) vehicle_dismount(u);
     if (n < STORE_MAX) {
         if (!n) store_close(0);
@@ -759,6 +765,11 @@ static int hangar_store(void)
         store_close(n + 1);
         memset(u, 0, 24);
         u[0] = 0xFF;
+    }
+    if (moved) {                                /* the end of a move, $00C73C and $00C6B4: the moving picture, the reach */
+        g_ram[0xD208] = 0;
+        g_ram[R_ORDER] = 0;
+        call(0x0126E4u);
     }
     call(0x00A0EEu);                            /* as after Disband */
     call(0x009A52u);
@@ -1172,8 +1183,8 @@ int ad_extra_hook(uint32_t pc)
     case 0x00E904u: vehicle_no_merge(); return 0;
     case 0x019564u: return vehicle_taken();
     case 0x006930u: vehicle_store(); return 0;
-    case 0x00A90Eu: vehicle_rows(1); return 0;
-    case 0x00A922u: return vehicle_chosen();
+    case 0x00A90Eu: vehicle_rows(1); if (ad_extra_on(AD_EXTRA_HANGAR)) hangar_row(); return 0;
+    case 0x00A922u: return vehicle_chosen() || hangar_store();
     /* also with the switch off: units left in store must not turn up in another game */
     case 0x006088u: case 0x0060EAu:
         if (rw(R_STORE) == SIGNATURE) store_close(0);

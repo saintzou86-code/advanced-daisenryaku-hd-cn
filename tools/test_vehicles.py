@@ -10,7 +10,7 @@ import hd_battle as h
 import hd_session
 from hd_session import session
 from test_extras import ARMIES, PLAIN, TERRAIN, MOVE, go, own_units, pick, rows
-from test_hangar import (TANK, TOWN, change_map, close, end_turn, first, ground, load, menu, place, record, save, shot,
+from test_hangar import (TANK, TOWN, change_map, close, end_turn, first, ground, load, menu, opened, place, record, save, shot,
                          TEXT as TEXT_STORE, DEPLOY)
 
 ROM = hd_session.ROM.read_bytes()
@@ -69,21 +69,36 @@ def buy():
             types = [int.from_bytes(data[4 + 4 * i:8 + 4 * i], "big") for i in range(int.from_bytes(data[:2], "big"))]
             assert [(t - TYPES) // 34 for t in types] == [560, 561, 562], types
             shot(g, f"buy-list-{kind}")
-            g.press("B", after=200)             # nothing bought
+            g.press("B", after=200)             # nothing bought: back in the unit's menu
             assert g.mem(addr, 24) == was and int.from_bytes(g.mem(ARMIES, 4), "big") == 5000
-            assert BUY in menu(g, at)
+            assert opened(g) and BUY in [r[1] for r in rows(g)]
             pick(g, BUY, 200)
             g.press("DOWN", after=30)
             col, row = g.mem(0xFFCD38, 2)
             got = (row * int.from_bytes(g.mem(0xFFCD32, 2), "big") + col)
             g.press("A", after=260)
             now = g.mem(addr, 24)
-            assert now[23] == 1 + got and now[:4] == was[:4] and now[5:23] == was[5:23], (was.hex(), now.hex())
-            assert now[4] & 0x80, "buying ends the unit's turn"
+            assert now[23] == 1 + got and now[:23] == was[:23], (was.hex(), now.hex())
             price = word(types[got] + 14) * (ROM[types[got] + 18] & 15)
             assert int.from_bytes(g.mem(ARMIES, 4), "big") == 5000 - price
-            assert BUY not in menu(g, at)
-            print("buy: unit", kind, "vehicle", 560 + got, "for", price, "ok")
+            left = [r[1] for r in rows(g)]
+            assert opened(g) and BUY not in left and {MOUNT, MOVE} <= set(left), [hex(r) for r in left]
+            shot(g, f"bought-{kind}")
+            pick(g, MOVE, 150)                  # the unit goes on: it moves, back, moves again and waits
+            reach = g.mem(0xFF7000, 4096)
+            goal = next((x, y) for y in range(at[1] - 3, at[1] + 4) for x in range(at[0] - 3, at[0] + 4)
+                        if (x, y) != at and reach[64 * y + x] & 0x46 == 0x40)
+            go(g, *goal)
+            g.press("A", after=260)
+            assert WAIT in [r[1] for r in rows(g)]
+            g.press("B", after=150)
+            assert g.mem(addr, 24) == now, "taking the move back changed the unit"
+            go(g, *goal)
+            g.press("A", after=260)
+            pick(g, WAIT, 200)
+            end = g.mem(addr, 24)
+            assert (end[1], end[0]) == goal and end[4] & 0x80 and end[23] == now[23], end.hex()
+            print("buy: unit", kind, "vehicle", 560 + got, "for", price, "- and moves on ok")
     with session(start="5", env=ON) as g:
         at, addr = place(g, near=False), first(g)[0]
         ground(g, at, TOWN)

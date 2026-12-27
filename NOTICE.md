@@ -1,23 +1,23 @@
 # Notices
 
 大战略 非官方高清重制版 (Advanced Daisenryaku HD CN) is an unofficial, modified version of
-[advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku) by hexporter. It is not affiliated with or endorsed by
-hexporter, Matthew Stanley, SEGA or SystemSoft.
+[advanced-daisenryaku](https://github.com/hexporter/advanced-daisenryaku) by hexporter. The original game is
+copyright of SEGA and SystemSoft ("The game" below).
 
 ## Licence
 
 Required Notice: Copyright (c) 2026 hexporter (Advanced Daisenryaku port and translation)
 
-Required Notice: Copyright (c) 2026 saintzou86-code (HD art, Simplified Chinese translation, rules)
+Required Notice: Copyright (c) 2026 saintzou (HD art, Simplified Chinese translation, rules)
 
 The code, tools, patches, translations, art and documentation in this repository are licensed under the PolyForm Noncommercial
-License 1.0.0 (`LICENSE`; `LICENSE.txt` in a release). Upstream's part is licensed by hexporter, the changes by saintzou86-code.
+License 1.0.0 (`LICENSE`; `LICENSE.txt` in a release). Upstream's part is licensed by hexporter, the changes by saintzou (GitHub: saintzou86-code).
 Builds of the game may be given away free of charge; selling them or charging for access is not permitted. This does not cover the
 components below, which keep their own licences, nor any right in the original game.
 
 Source: <https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn>
 
-## Changes made in this fork
+## Changes made in this version
 
 Full-colour HD art and its renderer, Simplified Chinese translation (translated and proofread by Claude Opus 5.6 from the Japanese
 original) and fonts, the card on the title menu, minimap, mouse, Esc menu, save states, the optional

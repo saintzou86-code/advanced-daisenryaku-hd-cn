@@ -8,8 +8,9 @@ agents read `AGENTS.md` directly). How to build and where things are: `DEVELOPME
 
 ## Workflow
 - Read `docs/status.md` at the start of every session; update it at the end.
-- Next steps and open questions are GitHub issues of this fork (`gh issue list`); close or add them as work
+- Next steps and open questions are GitHub issues of this repository (`gh issue list`); close or add them as work
   is done or found.
+- Never merge or rebase onto upstream; this version is maintained on its own (`DEVELOPMENT.md`, "Relation to upstream").
 - One commit per change with a clear message. Contributions as pull requests.
 - Implement recurring tasks as scripts in `tools/`, usable without AI, documented in `tools/README.md`.
 

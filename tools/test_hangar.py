@@ -17,12 +17,13 @@ import battle
 import compare_runs
 import hd_battle as h
 from hd_session import HdGame, session
-from test_extras import ARMIES, AIRFIELD, MARCH, PLAIN, TERRAIN, go, own_units, pick, rows
+from test_extras import ARMIES, AIRFIELD, MARCH, MOVE, PLAIN, TERRAIN, go, own_units, pick, rows
 
 STORE, SIZE, MORE, ROOM = 0xFFCC3A, 0xC6, 0xFF5000, 250      # MORE: units 25 on, at the map loop only
 TEXT, DEPLOY, BUILD, END_TURN = 0x2FFE00, 0x010502, 0x00F948, 0x0088BE
 RECORD, SAVE, LOAD, GIVE_UP, EXEC, CAMPAIGN, STANDARD = 0x0117AA, 0x011AAE, 0x0118F2, 0x011860, 0x01189E, 0x006088, 0x0060EA
 TOWN, PORT = 0x09, 0x24
+WAIT = 0x00C6AC
 ON = {"AD_FEATURES": "hangar"}
 TANK, SHIP = 296, 671
 PLANE = next(u.number for u in battle.catalog() if "Bf109E" in u.label)
@@ -225,6 +226,54 @@ def cycle():
             assert not menu(g, at), "the unit can act on the day it comes out"
             shot(g, f"back-{number}")
             print("cycle: unit", number, "ok")
+
+
+def moved():
+    """The row after moving: only where the unit could be stored, and B still takes the move back."""
+    for number, terrain in ((TANK, TOWN), (PLANE, AIRFIELD), (SHIP, PORT)):
+        with session(start="0", env=ON) as g:
+            at, (addr, _) = place(g), first(g)
+            beside = (at[0] + 1, at[1])
+            for x in range(at[0] - 1, at[0] + 4):
+                for y in range(at[1] - 1, at[1] + 2):
+                    ground(g, (x, y), PORT if number == SHIP else PLAIN)
+            for goal_terrain in (PORT + 6 if number == SHIP else PLAIN, terrain):
+                ground(g, beside, goal_terrain)
+                h.write(g, addr, record(at, number, fuel=40))
+                was = g.mem(addr, 24)
+                menu(g, at)
+                pick(g, MOVE, 150)
+                go(g, *beside)
+                g.press("A", after=260)
+                got = [r[1] for r in rows(g)]
+                assert opened(g) and WAIT in got and (TEXT in got) == (goal_terrain == terrain), (number, goal_terrain, [hex(r) for r in got])
+                if goal_terrain != terrain:
+                    g.press("B", after=150)     # choose again, then the menu before moving
+                    g.press("B", after=100)
+                    close(g)
+            shot(g, f"moved-row-{number}")
+            now = g.mem(addr, 24)
+            assert (now[1], now[0]) == beside
+            g.press("B", after=150)             # back, and once more
+            assert g.mem(addr, 24) == was and not any(store(g))
+            go(g, *beside)
+            g.press("A", after=260)
+            pick(g, TEXT, 150)
+            end = g.mem(addr, 24), g.mem(0xFFCD48, 1)[0], g.mem(0xFFD208, 1)[0]
+            assert end[0][:16] == b"\xff" + bytes(15) and end[1:] == (0, 0), end      # +$10: the game marks every record as hidden or not
+            kept = stored(g)
+            assert len(kept) == 1 and kept[0][0] << 2 | kept[0][1] >> 6 == number and kept[0][2] < 40, kept
+            assert map_runs(g)
+            shot(g, f"moved-stored-{number}")
+            end_turn(g)
+            at = place(g)
+            ground(g, at, terrain)
+            assert DEPLOY in menu(g, at)
+            pick(g, DEPLOY, 200)
+            g.press("A", after=200)
+            now = next(u for _, u in own_units(g) if (u[1], u[0]) == at)
+            assert now[2:4] == was[2:4] and now[5] == kept[0][2] and now[6:10] == was[6:10], (was.hex(), now.hex())
+            print("moved: unit", number, "stored after moving with fuel", now[5], "ok")
 
 
 def stored(g):
@@ -699,7 +748,7 @@ def same(reference):
     print("same: switch off = a build without the hangar ok")
 
 
-TESTS = {t.__name__: t for t in (menu_row, cycle, capacity, saves, map_change, new_game, limit, large, restart, switch, mouse)}
+TESTS = {t.__name__: t for t in (menu_row, moved, cycle, capacity, saves, map_change, new_game, limit, large, restart, switch, mouse)}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

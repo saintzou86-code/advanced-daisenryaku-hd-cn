@@ -70,6 +70,13 @@ The repository is set up for agents: `AGENTS.md` holds the rules (Claude Code re
 tools all run from the command line without a person at the window. Point the agent at
 `AGENTS.md` and an issue.
 
+## Relation to upstream
+
+This version is based on hexporter's advanced-daisenryaku 0.1.2 (commit `a27203d`) and maintained on its own. It does not follow
+upstream's releases: do not merge or rebase onto `upstream`. Only a fix for a serious fault that this version has too may be taken
+over, as a single change, after the maintainer has agreed; test it here and name its source in the commit message. Credits and the
+licence of upstream's part stay (`LICENSE`, `NOTICE.md`).
+
 ## Contributing
 
 Pull requests are welcome – one change per commit, English, and the rules in `AGENTS.md`. Never

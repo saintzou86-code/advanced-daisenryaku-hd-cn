@@ -22,7 +22,7 @@ BRASS, PAPER, RED = (176, 146, 82), (232, 226, 192), (184, 46, 28)
 TITLE, SUB = "大战略", "非官方高清重制版"
 LATIN = "ADVANCED DAISENRYAKU  UNOFFICIAL HD REMASTER"
 NOTICE = "免费发布 · 禁止商用", "转载请保留作者署名", "如果你是花钱买的，请退款"
-CREDITS = "制作 saintzou86-code · 基于 hexporter 的移植与 segagenesisrecomp", "不含游戏 ROM · 与 SEGA、SystemSoft 无关"
+CREDITS = "制作 saintzou · 基于 hexporter 的移植与 segagenesisrecomp", "原版游戏版权归 SEGA、SystemSoft 所有 · 不含游戏 ROM"
 MARKS = "4× HD", "16:9", "PC"
 CALM = .80                                     # the whole card: below the white of the menu
 DIGITS, DIGIT_PX = "0123456789.", 18.5
@@ -211,7 +211,7 @@ def cover():
     for i, line in enumerate(NOTICE):
         c.text(220, 490 + i * 32, line, 24, PAPER, anchor="m")
     c.box(0, 574, 440, 640, INK)
-    c.text(220, 590, "制作 saintzou86-code · 基于 hexporter 的移植", 17, (190, 186, 156), anchor="m")
+    c.text(220, 590, "制作 saintzou · 基于 hexporter 的移植", 17, (190, 186, 156), anchor="m")
     c.text(220, 614, CREDITS[1], 17, (190, 186, 156), anchor="m")
     return c.done()
 

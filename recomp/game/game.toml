@@ -315,7 +315,7 @@ addr = 0x00A8A0
 kind = "game_hook"
 
 # Hangar (ad_extra.c). $006088 / $0060EA: new game. $00A7E8: rows of the unit's command menu are
-# listed, $00A7FC: one was chosen. $00B616: an army is beaten. $01051E: stored unit chosen,
+# listed, $00A7FC: one was chosen (after moving: $00A90E, $00A922). $00B616: an army is beaten. $01051E: stored unit chosen,
 # $0105FC: stored units of the hex are listed.
 [[widescreen_site]]
 addr = 0x006088
