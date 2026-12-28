@@ -3,7 +3,7 @@
 What the port does as of 25.12.2026. Details are in `notes/` (index: `notes/README.md`).
 
 This is **大战略 非官方高清重制版** (files, folders and the English name: **Advanced Daisenryaku HD CN**), an independently maintained version based on hexporter's advanced-daisenryaku (0.1.2, commit `a27203d`) with its own
-name, version (0.1.3), data folder and issues. It does not follow upstream's releases (`../DEVELOPMENT.md`, "Relation to upstream"). Only the Windows version is built and published.
+name, version (0.9), data folder and issues. It does not follow upstream's releases (`../DEVELOPMENT.md`, "Relation to upstream"). Only the Windows version is built and published.
 
 The [HD design principles](../design/hd-design-principles.md) define review criteria for map and battle graphics, not implemented features.
 The [battle art skill](../skill/battle-art/SKILL.md) covers vehicle references, composition, lighting and revision checks for HD studies.
@@ -65,7 +65,7 @@ The [battle art skill](../skill/battle-art/SKILL.md) covers vehicle references, 
   `tools/music`), the original sound at any time; page "音乐" of the Esc menu and "BGM TEST" in the title menu to listen; volumes of music and
   effects apart. `tools/test_music.py` measures all of it.
 - **Windows port (x64):** MSVC; `tools\build.ps1`, or `tools\win build|run --rom tr` in Git Bash. Plays on Windows 11.
-- **Windows package:** `tools\package.ps1` makes `AD-HD-CN-v0.1.3-windows-x64.zip` (211 MB) with the launcher
+- **Windows package:** `tools\package.ps1` makes `AD-HD-CN-v0.9-windows-x64.zip` with the launcher
   `Advanced Daisenryaku HD CN.exe`: messages in Chinese, the ROM patched on the player's PC, data in `%APPDATA%\Advanced Daisenryaku
   HD CN`, first start in Chinese, 16:9 and HD. It checks itself (`windows.md`, "Windows version for players"). Not signed.
 - **Mac app:** upstream's scripts under this version's name (`release.md`); not built or tried here.

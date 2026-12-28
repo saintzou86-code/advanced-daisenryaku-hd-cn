@@ -1,0 +1,58 @@
+From 5c8536773d0d53fe60d174592ba53595894793b3 Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 22:00:15 -0800
+Subject: [PATCH] Master volume up to 200 %: peaks above -2 dB are bent, not
+ cut
+
+---
+ runner/audio.c | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/runner/audio.c b/runner/audio.c
+index ef618a4..5756599 100644
+--- a/runner/audio.c
++++ b/runner/audio.c
+@@ -1,3 +1,4 @@
++#include <math.h>
+ #include "audio.h"
+ #include "host_stream.h"
+ #include <SDL2/SDL.h>
+@@ -23,15 +24,23 @@
+ static int s_psg_vol_div = 8;
+ void audio_set_psg_vol_div(int d) { if (d >= 1 && d <= 64) s_psg_vol_div = d; }
+ 
+-/* Master output volume (launcher / settings.ini). 0..256 fixed-point gain
++/* Master output volume (launcher / settings.ini), 0-200 %. 0..512 fixed-point gain
+  * applied to the SPEAKER stream only — the WAV capture tap stays bit-exact. */
+ static int s_master_vol = 256;
+ void audio_set_master_volume(int pct)
+ {
+-    if (pct < 0) pct = 0; else if (pct > 100) pct = 100;
++    if (pct < 0) pct = 0; else if (pct > 200) pct = 200;
+     s_master_vol = pct * 256 / 100;
+ }
+ 
++/* Louder than recorded: peaks above -2 dB are bent, never cut. */
++static int16_t bent(float x)
++{
++    float a = x < 0 ? -x : x, k = 26000.0f, room = 32700.0f - 26000.0f;
++    if (a > k) x = (x < 0 ? -1.0f : 1.0f) * (k + room * (float)tanh((a - k) / room));
++    return (int16_t)x;
++}
++
+ static SDL_AudioDeviceID s_dev = 0;
+ static int               s_playback_enabled = 0;
+ 
+@@ -360,7 +369,8 @@ void audio_flush(uint32_t wall_frame, int realtime,
+      * captures stay bit-deterministic regardless of this setting). */
+     if (s_master_vol != 256) {
+         for (size_t i = 0; i < psg_frames * 2; i++)
+-            s_out[i] = (int16_t)((int32_t)s_out[i] * s_master_vol / 256);
++            s_out[i] = s_master_vol > 256 ? bent((float)s_out[i] * (float)s_master_vol / 256.0f)
++                                          : (int16_t)((int32_t)s_out[i] * s_master_vol / 256);
+     }
+ 
+     /* Hand the mixed frame to the DRC bridge. Realtime only: in turbo there is
+-- 
+2.56.1.windows.2
+

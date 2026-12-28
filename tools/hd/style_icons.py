@@ -101,6 +101,9 @@ def refined(im, uid):
     return rimmed(picture(col * ((raised + 2) / (lum(col) + 2))[..., None], a[..., 3]))
 
 
+PAINT = {}                                      # paintings put right for the map alone (build_art.py, turrets.py)
+
+
 # ---- head-dress ----
 
 def dabs(t, sun, down, tones, seed, meadow):
@@ -160,7 +163,7 @@ def apply(images, load):
         elif uid in MEN:
             im = headdress(old, uid)
         else:
-            paint = images[f"u{uid}_r0_0"]
+            paint = PAINT.get(uid) or images[f"u{uid}_r0_0"]
             if uid in units.VEHICLES:           # the same shortened gun as in the icon
                 paint, _ = units.for_map(paint, paint.width / PER_METRE)
             im = lit(within(sized(paint, *old.size), old), uid in range(277, 575))

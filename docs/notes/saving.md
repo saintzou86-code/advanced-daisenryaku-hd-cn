@@ -24,6 +24,14 @@ Evidence: disassembly, byte search, save files checked against the layout below.
   to 64 KiB, also trimmed files), `names` (below). An emulator save converted with `to-port`
   loads in the port; `to-emu --full` gives the original bytes back.
 
+### Import by the launcher
+
+A file dropped on `Advanced Daisenryaku HD CN.exe` is a save to import (`release/windows/launcher.c`, `release/common/savefile.h`): the same
+forms as `to-port`, also with the `$FF` cut off; at least one slot must have its signature and right sums. The old `ad-tr.srm` and
+`ad-mapstart.bin` are copied to `导入前的存档-<time>` in the data folder first. No names are converted: a save of the Japanese cartridge
+holds Japanese names, all of them are in the language block, and the port renames them when the save is loaded (`ad_lang.c`,
+`rename_ram_names`). Checked by `tools/test_import.py`; a file from a real emulator was not at hand.
+
 ## Slot format and checksums
 
 Offsets in the 32 KiB of data (odd bytes). Three slots at `$0001 + k × $2A80`.

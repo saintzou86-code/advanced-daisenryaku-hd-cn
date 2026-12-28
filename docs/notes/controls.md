@@ -177,7 +177,7 @@ size at ~600 fps). **Hypothesis** (not tried): without ffmpeg a start ends at on
 - `rec-<time>.mp4` – the HD frame (1592x896 with the 16:9 margins, else 1280x896), only
   presented frames, ~225 MB/min;
 - `.csv` – per video frame: `$CD14`–`$CD21`, cursor object x, what the zoomed map used for
-  that frame, pad, view used for the sprites;
+  that frame, pad, view used for the sprites, number of the game's frame;
 - `.bin` – per video frame `$1BC0` bytes: units `$FFB000` `$1800`, sprite table `$280` (only
   while the zoomed map is active), `$FFCD00` `$100`, `$FFD1C0` `$40`.
 

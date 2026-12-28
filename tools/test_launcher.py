@@ -51,6 +51,26 @@ def dialog(desktop, want, limit=20):
     raise AssertionError(f"no dialog with {want!r}")
 
 
+class Info(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("r", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR), ("title", wintypes.LPWSTR)] + \
+        [(n, wintypes.DWORD) for n in ("x", "y", "w", "h", "cw", "ch", "fill", "flags")] + \
+        [("show", wintypes.WORD), ("c2", wintypes.WORD), ("r2", ctypes.c_void_p)] + [(n, wintypes.HANDLE) for n in ("i", "o", "e")]
+
+
+class Process(ctypes.Structure):
+    _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE), ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
+
+
+def start(exe, arguments, env, folder):
+    """The launcher on the desktop that nobody sees."""
+    info, proc = Info(cb=ctypes.sizeof(Info), desktop=NAME), Process()
+    block = ctypes.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in env.items()) + "\0\0")
+    ok = K.CreateProcessW(str(exe), ctypes.create_unicode_buffer(f'"{exe}" {arguments}'), None, None, False, 0x400, block,
+                          str(folder), ctypes.byref(info), ctypes.byref(proc))
+    assert ok, ctypes.get_last_error()
+    return proc
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
@@ -64,20 +84,8 @@ def main():
         wrong.write_bytes(bytes(1234))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AD_", "GENESIS_"))}
         env.update(AD_USER_DIR=str(user), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", SDL_RENDER_DRIVER="software")
-
-        class Info(ctypes.Structure):
-            _fields_ = [("cb", wintypes.DWORD), ("r", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR), ("title", wintypes.LPWSTR)] + \
-                [(n, wintypes.DWORD) for n in ("x", "y", "w", "h", "cw", "ch", "fill", "flags")] + \
-                [("show", wintypes.WORD), ("c2", wintypes.WORD), ("r2", ctypes.c_void_p)] + [(n, wintypes.HANDLE) for n in ("i", "o", "e")]
-
-        class Process(ctypes.Structure):
-            _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE), ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
-        info, proc = Info(cb=ctypes.sizeof(Info), desktop=NAME), Process()
         exe = next(args.folder.resolve().glob("Advanced*.exe"))
-        block = ctypes.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in env.items()) + "\0\0")
-        ok = K.CreateProcessW(str(exe), ctypes.create_unicode_buffer(f'"{exe}" --max-frames 120'), None, None, False, 0x400, block,
-                              str(folder), ctypes.byref(info), ctypes.byref(proc))
-        assert ok, ctypes.get_last_error()
+        proc = start(exe, "--max-frames 120", env, folder)
         try:
             box, said = dialog(desktop, "E0D5E18A")
             assert "大战略 非官方高清重制版" in said and "自备日版卡带的 ROM" in said, said

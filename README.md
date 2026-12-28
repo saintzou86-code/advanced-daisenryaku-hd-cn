@@ -30,6 +30,7 @@
 
 **画面**
 - 全彩高清地图、战斗背景和战略地图，全部 690 个单位都有高清图；F10 随时切回原版画面。
+- 战斗里的 180 种装甲车辆按战场的透视绘制：近处看得到车顶，远处接近平视，左右两方分开画，履带会转动。
 - 小地图和 16:9 画面；地图有近、远、原版三档（F9）。
 - 状态栏显示已出击部队数和上限。
 
@@ -44,7 +45,7 @@
 
 **音乐**
 - 片头曲和各国的曲子由军乐队重新演奏：旋律取自游戏自己的数据，乐器是真实采样，英国的《Highland Laddie》用风笛。可以随时换回原版音色。
-- 片尾曲保持原版。标题菜单里有“BGM 试听”；总音量、音乐和音效可以分开调。
+- 片尾曲保持原版。标题菜单里有“BGM 试听”；总音量、音乐和音效可以分开调，最高 200%。
 
 **规则开关**（Esc →“功能开关”，可以随时切换）
 
@@ -69,7 +70,7 @@
 需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。目前只提供 Windows 版。
 
 1. 从[本仓库的 Releases](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/releases)下载
-   `AD-HD-CN-v0.1.3-windows-x64.zip`，解压到任意文件夹。
+   `AD-HD-CN-v0.9-windows-x64.zip`，解压到任意文件夹。
 2. 准备日版 Rev A 的 ROM：1,048,576 字节，CRC32 `E0D5E18A`，未压缩的 `.md` 或 `.bin`。
 3. 启动 `Advanced Daisenryaku HD CN.exe`，选择 ROM。只问一次；补丁打在副本上，不修改你的文件。
 
@@ -101,7 +102,10 @@
 存档和设置在 `%APPDATA%\Advanced Daisenryaku HD CN`。备份时退出游戏，复制整个文件夹。
 `ad-tr.srm` 是游戏内的存档；快速存档（`quick*.state`）换版本后可能不能用。
 
-用其他 ROM 或旧版本做的存档，势力和剧本名称可能显示错误，可以用
+导入存档：退出游戏，把日版原版在模拟器里的电池存档（`.srm`、`.sav`）或别处的 `ad-tr.srm` 拖到
+`Advanced Daisenryaku HD CN.exe` 上。3 个存档位置会一起换掉，原来的会先备份。模拟器的即时存档不能导入。
+
+用其他汉化、英化 ROM 或旧版本做的存档，势力和剧本名称可能显示错误，可以用
 [`tools/srm_convert.py names`](docs/notes/saving.md#a-save-from-another-build) 转换。
 
 ## 编译

@@ -58,6 +58,8 @@ static FILE *s_video, *s_csv, *s_bin;
 static unsigned s_frames;
 static uint32_t *s_rows;                     /* one frame, rows packed: one write per frame */
 
+extern uint64_t g_frame_count;
+
 static void rec_stop(void)
 {
     if (!s_video) return;
@@ -105,7 +107,7 @@ static void rec_start(void)
         return;
     }
     fputs("frame,cd14,cd16,cd1e,cd1f,cd20,cd21,cursor_obj_x,zoom_active,b_view_x,b_view_y,"
-          "b_fine_x,b_fine_y,b_cam_x,b_cam_y,b_cursor_x,b_cursor_y,pad,b_spr_view_x,b_spr_fine_x\n", s_csv);
+          "b_fine_x,b_fine_y,b_cam_x,b_cam_y,b_cursor_x,b_cursor_y,pad,b_spr_view_x,b_spr_fine_x,game_frame\n", s_csv);
     s_frames = 0;
     fprintf(stderr, "[REC] recording to %s.mp4\n", base);
 }
@@ -171,11 +173,11 @@ void ad_record_vint(void)
     }
     int b[10];
     const GVDP *v = ad_mapzoom_state(b);
-    fprintf(s_csv, "%u,%d,%d,%u,%u,%u,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d\n", s_frames,
+    fprintf(s_csv, "%u,%d,%d,%u,%u,%u,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d,%llu\n", s_frames,
             (int16_t)(g_ram[0xCD14] << 8 | g_ram[0xCD15]), (int16_t)(g_ram[0xCD16] << 8 | g_ram[0xCD17]),
             g_ram[0xCD1E], g_ram[0xCD1F], g_ram[0xCD20], g_ram[0xCD21],
             (unsigned)g_ram[0xD1D0] << 8 | g_ram[0xD1D1], v != NULL,
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], pad, b[8], b[9]);
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], pad, b[8], b[9], (unsigned long long)g_frame_count);
     static uint8_t sat[0x280];
     if (v) {
         unsigned base = (unsigned)(v->reg[5] & 0x7Fu) << 9;

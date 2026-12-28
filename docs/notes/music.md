@@ -18,7 +18,9 @@ Nine pieces, by command to the driver (`sound.md`); every other screen is silent
 
 - The driver goes on as in the original and decides when a piece begins, ends or starts again. While the band plays, the driver's music
   channels get no key-on and PSG volume 15 (`g_audio_write_filter`, framework patch 0024); the recording is added where the chips' sound is
-  finished (`audio_set_extra_source`), before the master volume. Effects, saves, fast-forward and the game's own music switch need nothing else.
+  finished (`audio_set_extra_source`), before the master volume. Effects, saves, fast-forward and the game's own music switch need nothing else. It runs
+  224,000 times a second, so the filter is written with SSE: 0.4 ms a picture instead of 2.3 (0.1.2 and 0.1.3), which had cost a sixth of the
+  fast-forward's speed; the samples differ by 1 at most.
 - **Whose write is it?** The driver keeps the channel it works on in IX: music `$1C40`-`$1E7F`, effects `$1E80`-`$1F9F`.
 - **Volumes:** what music and effects have in common is taken off the finished sound; only the difference goes through the chips (total level of
   the operators that are heard, .75 dB a step; PSG 2 dB). The YM2612 is coarse at small levels: at music 20 beside effects 100 the original
@@ -29,7 +31,7 @@ Nine pieces, by command to the driver (`sound.md`); every other screen is silent
   recording: within .3 dB to 12 kHz, 1 dB to 16 kHz. Loudness at 100: 2 dB under the recordings (-16 LUFS), about 10 dB over the chips' music; the
   effects are raised by 6 dB beside the band.
 - Settings in `ad-port.ini`: `music` (`band`, `original`), `german_music` (0 PAX GERMANA; 1 and 2 other songs, 3 in turn, if `music.bin` has them), `music_volume`,
-  `effect_volume` (0-100). Without `music.bin` the original plays.
+  `effect_volume` (0-200; above 100 the gain is v / 100, below its square; peaks are bent above -2 dB, also behind the master volume, patch 0025). Without `music.bin` the original plays.
 
 ## How the recordings are made (`tools/music`)
 

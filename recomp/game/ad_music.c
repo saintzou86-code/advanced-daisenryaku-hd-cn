@@ -17,6 +17,12 @@
 #include "video/genesis_machine.h"
 
 #include <math.h>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define AD_SSE 1
+#else
+#define AD_SSE 0
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,6 +183,8 @@ static int pull(float out[2])
     return 1;
 }
 static float chips_gain(void);
+/* A volume whose square is the gain: up to 100 the setting itself, an even step for the ear; above, 200 is twice as loud (+6 dB). */
+static double even(int v) { return v <= 100 ? v : 10 * sqrt((double)v); }
 static int s_quiet;                             /* the driver's music is not to be heard */
 static int s_listen_gain;                       /* listening: at full height, the volume only */
 static int s_alone;                             /* the chips play the ending beside a band that lacks it */
@@ -184,7 +192,11 @@ static int16_t ceiling(float x)                 /* gun fire over loud brass: ben
 {
     float a = fabsf(x), k = 26000.f, room = 32700.f - k;
     if (a > k) x = (x < 0 ? -1.f : 1.f) * (k + room * tanhf((a - k) / room));
+#if AD_SSE
+    return (int16_t)_mm_cvtss_si32(_mm_set_ss(x));                              /* lrintf without the call */
+#else
     return (int16_t)lrintf(x);
+#endif
 }
 static void mix_in(int16_t *out, size_t frames, double rate)
 {
@@ -197,7 +209,7 @@ static void mix_in(int16_t *out, size_t frames, double rate)
     else if (s_quiet) chips *= 2.f;             /* only effects: 6 dB up beside the band, which is 10 dB over the old music */
     if (chips < .999f || chips > 1.001f) for (size_t i = 0; i < frames * 2; i++) out[i] = ceiling(out[i] * chips);
     if (s_tune < 0) return;
-    float v = (s_listen_gain ? 1.f : BAND_GAIN) * (float)(s_music_vol * s_music_vol) / 10000.f * 32768.f;
+    float v = (s_listen_gain ? 1.f : BAND_GAIN) * (float)(even(s_music_vol) * even(s_music_vol)) / 10000.f * 32768.f;
     double step = 48000.0 / rate;
     for (size_t i = 0; i < frames; i++) {
         for (s_phase += step; s_phase >= 1; s_phase -= 1) {
@@ -220,11 +232,21 @@ static void mix_in(int16_t *out, size_t frames, double rate)
         int ph = (int)at;
         float t = (float)(at - ph);
         const float *a = s_sinc[ph], *b = s_sinc[ph + 1];
-        for (int c = 0; c < 2; c++) {
-            float y = 0;
-            for (int k = 0; k < TAPS; k++) y += s_hist[s_at + k][c] * (a[k] + t * (b[k] - a[k]));
-            out[i * 2 + c] = ceiling(out[i * 2 + c] + y * v * s_gain);
+        float y[4] = { 0, 0, 0, 0 };
+#if AD_SSE                                      /* 224,000 times a second: plain C took 2-3 ms of every picture's 16.7 */
+        __m128 sum = _mm_setzero_ps(), tt = _mm_set1_ps(t);
+        const float *h = s_hist[s_at];
+        for (int k = 0; k < TAPS; k += 4) {
+            __m128 a4 = _mm_loadu_ps(a + k), w = _mm_add_ps(a4, _mm_mul_ps(tt, _mm_sub_ps(_mm_loadu_ps(b + k), a4)));
+            sum = _mm_add_ps(sum, _mm_mul_ps(_mm_loadu_ps(h + 2 * k), _mm_unpacklo_ps(w, w)));
+            sum = _mm_add_ps(sum, _mm_mul_ps(_mm_loadu_ps(h + 2 * k + 4), _mm_unpackhi_ps(w, w)));
         }
+        _mm_storeu_ps(y, sum);
+        y[0] += y[2]; y[1] += y[3];
+#else
+        for (int k = 0; k < TAPS; k++) for (int c = 0; c < 2; c++) y[c] += s_hist[s_at + k][c] * (a[k] + t * (b[k] - a[k]));
+#endif
+        for (int c = 0; c < 2; c++) out[i * 2 + c] = ceiling(out[i * 2 + c] + y[c] * v * s_gain);
     }
 }
 
@@ -239,11 +261,11 @@ static const uint8_t s_heard[8] = { 8, 8, 8, 8, 0xC, 0xE, 0xE, 0xF };   /* regis
 static int by_now(void) { unsigned ix = machine_z80_ix(); return ix >= 0x1C40u && ix < 0x1E80u ? BY_MUSIC : ix >= 0x1E80u && ix < 0x1FA0u ? BY_EFFECT : BY_NOBODY; }
 /* What both have in common is taken off the finished sound (chips_gain); the chips themselves only play the quieter of the
  * two lower: the YM2612 is coarse at small levels. The square of the setting: an even step for the ear. */
-static double common(void) { double m = s_quiet ? 0 : s_music_vol * s_chip; return m > s_effect_vol ? m : s_effect_vol; }
+static double common(void) { double m = s_quiet ? 0 : even(s_music_vol) * s_chip, e = even(s_effect_vol); return m > e ? m : e; }
 static float chips_gain(void) { double c = common(); return (float)(c * c / 10000); }
 static double lower_db(int by)
 {
-    double c = common(), v = by == BY_MUSIC ? s_music_vol * s_chip : by == BY_EFFECT ? s_effect_vol : c;
+    double c = common(), v = by == BY_MUSIC ? even(s_music_vol) * s_chip : by == BY_EFFECT ? even(s_effect_vol) : c;
     return v >= c ? 0 : v < 1 ? 200 : -40 * log10(v / c);
 }
 static uint8_t tl_out(int c, int op)
@@ -416,8 +438,8 @@ static void init(void)
     if (s_band >= 0) return;
     const char *v = ad_port_setting("music");
     s_german = setting("german_music", 0, 3);
-    s_music_vol = setting("music_volume", 100, 100);
-    s_effect_vol = setting("effect_volume", 100, 100);
+    s_music_vol = setting("music_volume", 100, 200);
+    s_effect_vol = setting("effect_volume", 100, 200);
     open_file();
     sinc_init();
     s_band = !(v && !strcmp(v, "original"));

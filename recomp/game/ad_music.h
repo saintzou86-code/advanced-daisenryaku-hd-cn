@@ -17,7 +17,7 @@ void ad_music_set_band(int on);
 int  ad_music_german(void);                     /* what the German army hears: 0 PAX GERMANA, 1 Erika, 2 Panzerlied, 3 in turn */
 int  ad_music_german_next(int d);              /* the next one this music.bin has; the present one if there is no other */
 void ad_music_set_german(int v);
-int  ad_music_volume(void);                     /* 0-100 */
+int  ad_music_volume(void);                     /* 0-200, 100 as recorded */
 void ad_music_set_volume(int pct);
 int  ad_effect_volume(void);
 void ad_effect_set_volume(int pct);

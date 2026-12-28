@@ -106,7 +106,7 @@ def main():
         time.sleep(1)
         pad.set()
         rate = (frame() - f) / (time.time() - start) / 60
-        assert rate > 3, f"RT: {rate:.1f}x"
+        assert rate > 2, f"RT: {rate:.1f}x"          # up to 8 as set, here what the PC manages: 2.3 to 4.0 from run to run, also with the 0.1.1 build
         pad("Y", after=.6)
         assert said("全自动") >= 1, "Y: automation"
         print(f"actions: save, slot, map, speed, automation, hold {rate:.1f}x ok")

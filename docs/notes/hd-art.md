@@ -19,6 +19,8 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 - Art file `build/hd/art.bin`, made by `tools/hd/build_art.py` (needs Pillow and NumPy) from
   `art/hd/*.png` and `tools/hd/vehicles.py`. No ROM data in it. Path: `AD_HD_ART`, else
   `art.bin` next to the HD pack.
+- Format: `tools/hd/pack.py`. Vehicles' pictures are packed without loss (clear pixels and what equals step 0 of the track are left
+  out) and unpacked when first asked for: 402 MB became 239.
 - Terrain: "Terrain" below. Fog and movement range: `$FF7000` bit 6 per hex.
 - Battle objects (`$FFD100` / `$FFD380`, `$40` bytes): +0 handler, +4 word = rank (bits 0-1) and
   frame (from bit 2), +`$10` x + 128 (16.16), +`$14` y + 128 = foot line. Handlers seen in recorded
@@ -43,6 +45,12 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 - **Backdrops** (`style_fields.py`): plain, forest, rough and road have versions `_1` to `_3`; `backdrop` picks one by the
   defender's hex, so a place always looks the same. The sky is equal in all of them. The mountains keep the painted rock
   (`art/hd/mountain.png`): rock computed from flat faces fell out of the style.
+- **Vehicles in the field's perspective:** 180 armoured vehicles have battle pictures seen by the field's camera (16 degrees from
+  above in front, 5 in the last rank), one for each side (`u`, `l`: light from the upper left on both), four steps of the track. They
+  are solids of our own, built after measures of the real shape, wearing the side paintings. Vehicles without a reference, trucks and
+  towed guns keep the side view.
+- **Turrets on the map** (`turrets.py`): 25 icons whose painting has the turret in a wrong place get it moved or scaled; the others are
+  as painted.
 - **Turrets** stand where scale side views have them, in parts of the hull's length: Tiger I (369)
   <https://commons.wikimedia.org/wiki/File:Tiger_Side_View_Left.png>, Tiger II (370), Panther (365), Panzer III E and G
   (352, 353), Panzer IV E (359), IS-2 (403), T-34/85 (395), S35 (423), B1 (426), H35 (346). Tanks without such a view

@@ -84,11 +84,12 @@ def test_volume():
     with game("1", VOL(50, music="original")) as g: g.wait(60); half, sr = record(g, 6)
     level = {}
     for kind in ("band", "original"):
-        for v in (100, 50, 20):
-            with game("1", VOL(v, v, music=kind)) as g: g.wait(60); y, sr = record(g, 6); level[kind, v] = db(y)
+        for v in (200, 150, 100, 50, 20):
+            with game("1", VOL(v, v, music=kind)) as g: g.wait(60); y, sr = record(g, 6); level[kind, v] = db(y); top = float(np.abs(y).max()) if v == 200 else top
         want = [40 * np.log10(v / 100) for v in (50, 20)]; got = [level[kind, v] - level[kind, 100] for v in (50, 20)]
         if kind == "original": d = db(half) - level["original", 100]; check("original: music at 50, effects at 100 (by the chips themselves)", -14 < d < -8, f"{d:.1f} dB")
         check(f"{kind}: volume 50 and 20", all(abs(a - b) < 2.5 for a, b in zip(want, got)), f"{got[0]:.1f} {got[1]:.1f} dB, wanted {want[0]:.1f} {want[1]:.1f}")
+        up = [level[kind, v] - level[kind, 100] for v in (150, 200)]; check(f"{kind}: volume 150 and 200 louder, peaks bent and not cut", 2 < up[0] < 4.3 and 3.5 < up[1] < 6.8 and up[1] > up[0] + .8 and top < .9999, f"{up[0]:.1f} {up[1]:.1f} dB, peak {top:.3f}")
 
 
 def test_effects():

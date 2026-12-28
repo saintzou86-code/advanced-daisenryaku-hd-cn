@@ -6,9 +6,7 @@
     python tools/hd/build_art.py --sea                only the ships and the sea in one: a minute or three
 
 Sources: art/hd/*.png (made for this project, no ROM data) and tools/hd/vehicles.py. Sprites are
-written at the sizes the game shows them, so the program only copies them. Format (little endian):
-"ADHDART1", u32 count, then per image char name[24], u32 width, u32 height, u32 offset; pixels are
-ARGB, not premultiplied.
+written at the sizes the game shows them, so the program only copies them. Format: pack.py.
 """
 import argparse
 import json
@@ -25,13 +23,16 @@ import figures
 import grounds
 import hantext
 import helmets
+import pack
 import places
 import raised
 import seas
 import ships
 import smoke
 import style
+import style_icons
 import titlecard
+import turrets
 import units
 import vehicles
 from vehicles import ART
@@ -215,8 +216,12 @@ def painted_units():
         if im.height * wide / im.width > 60:
             wide = round(im.width * 60 / im.height)
         if uid in units.VEHICLES:
-            icon, wide = units.for_map(im, metres)
+            right = turrets.fixed(im, uid)       # the battles have pictures of their own for these (view.py)
+            icon, wide = units.for_map(right, metres * right.width / im.width)
             icon = neutral(icon)
+            if right is not im:
+                for n in numbers:
+                    style_icons.PAINT[n] = scaled(right, w=round(w * right.width / im.width))
         for uid in numbers:
             if air or uid == 682:               # the Buffalo stands outside AIRCRAFT
                 wide = units.air_icon(im, units.LENGTH.get(uid, metres))
@@ -447,17 +452,8 @@ def replace_lettering(path):
 
 def write(path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    offset = 12 + 36 * len(images)
-    head, body = [b"ADHDART1" + struct.pack("<I", len(images))], []
-    for name, im in images.items():
-        a = np.asarray(im)[..., [2, 1, 0, 3]].tobytes()          # little-endian ARGB
-        head.append(struct.pack("<24sIII", name.encode(), im.width, im.height, offset))
-        body.append(a)
-        offset += len(a)
-    new = path.with_suffix(".new")               # a game may be starting with the old file
-    new.write_bytes(b"".join(head + body))
-    new.replace(path)
-    print(f"{path}: {len(images)} images, {offset / 1e6:.1f} MB")
+    size = pack.write(path, images)
+    print(f"{path}: {len(images)} images, {size / 1e6:.1f} MB")
 
 
 def preview(path):

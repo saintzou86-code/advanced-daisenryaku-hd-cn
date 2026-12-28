@@ -58,6 +58,35 @@ static Image *s_img;
 static int    s_imgs;
 static int    s_loaded, s_on = 1;
 
+/* Packed pictures (tools/hd/pack.py): u32 base picture + 1 (0 = none), u32 words; then runs: u16 pixels as in the base picture (or
+ * clear), u16 pixels that follow. The steps of a track differ from the first picture in little, and half of a picture is clear. */
+static const uint32_t **s_pack;
+static int unpack(int i)
+{
+    if (s_img[i].px) return 1;
+    if (!s_pack || !s_pack[i]) return 0;
+    const uint32_t *p = s_pack[i] + 2, *end = p + s_pack[i][1], *base = NULL;
+    int b = (int)s_pack[i][0] - 1, total = s_img[i].w * s_img[i].h, at = 0;
+    if (b >= 0) {
+        if (b >= s_imgs || b == i || (s_pack[b] && s_pack[b][0]) || s_img[b].w != s_img[i].w || s_img[b].h != s_img[i].h || !unpack(b)) return 0;
+        base = s_img[b].px;
+    }
+    uint32_t *px = calloc((size_t)total, 4);
+    if (!px) return 0;
+    while (p < end) {
+        int same = (int)(*p & 0xFFFFu), own = (int)(*p >> 16);
+        p++;
+        if (at + same + own > total || own > end - p) break;
+        if (base) memcpy(px + at, base + at, (size_t)same * 4);
+        at += same;
+        memcpy(px + at, p, (size_t)own * 4);
+        at += own; p += own;
+    }
+    if (base) memcpy(px + at, base + at, (size_t)(total - at) * 4);     /* the rest is as in the base picture */
+    s_img[i].px = px;
+    return 1;
+}
+
 static int index_art(void);
 static int load_art(const char *path)
 {
@@ -67,7 +96,7 @@ static int load_art(const char *path)
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
     uint8_t *b = size > 12 ? malloc((size_t)size) : NULL;
-    int ok = b && fread(b, 1, (size_t)size, f) == (size_t)size && !memcmp(b, "ADHDART1", 8);
+    int ok = b && fread(b, 1, (size_t)size, f) == (size_t)size && (!memcmp(b, "ADHDART1", 8) || !memcmp(b, "ADHDART2", 8));
     fclose(f);
     uint32_t n = 0;
     if (ok) memcpy(&n, b + 8, 4);
@@ -76,8 +105,19 @@ static int load_art(const char *path)
         uint32_t h[3];
         memcpy(s_img[i].name, b + 12 + i * 36, 23);
         memcpy(h, b + 12 + i * 36 + 24, 12);
+        int packed = h[0] >> 31;                /* kept in few bytes until it is asked for (unpack) */
+        h[0] &= 0x7FFFFFFFu;
         if (!h[0] || !h[1] || h[0] > 4096 || h[1] > 4096 || (h[2] & 3u) ||
-            (uint64_t)h[2] + (uint64_t)h[0] * h[1] * 4 > (uint64_t)size) { free(b); free(s_img); s_img = NULL; return 0; }
+            (uint64_t)h[2] + (packed ? 8 : (uint64_t)h[0] * h[1] * 4) > (uint64_t)size) { free(b); free(s_img); s_img = NULL; return 0; }
+        if (packed) {
+            if (!s_pack && !(s_pack = calloc(n, sizeof *s_pack))) { free(b); free(s_img); s_img = NULL; return 0; }
+            uint32_t words;
+            memcpy(&words, b + h[2] + 4, 4);
+            if ((uint64_t)h[2] + 8 + (uint64_t)words * 4 > (uint64_t)size) { free(b); free(s_pack); free(s_img); s_pack = NULL; s_img = NULL; return 0; }
+            s_pack[i] = (const uint32_t *)(const void *)(b + h[2]);
+            s_img[i].w = (int)h[0]; s_img[i].h = (int)h[1];
+            continue;
+        }
         s_img[i].w = (int)h[0]; s_img[i].h = (int)h[1];
         s_img[i].px = (const uint32_t *)(const void *)(b + h[2]);
     }
@@ -109,7 +149,7 @@ static const Image *find(const char *name)
 {
     if (!s_index) return NULL;
     for (unsigned h = name_hash(name) & s_index_mask; s_index[h]; h = (h + 1) & s_index_mask)
-        if (!strcmp(s_img[s_index[h] - 1].name, name)) return &s_img[s_index[h] - 1];
+        if (!strcmp(s_img[s_index[h] - 1].name, name)) return unpack(s_index[h] - 1) ? &s_img[s_index[h] - 1] : NULL;
     return NULL;
 }
 const Image *ad_image(const char *name) { return find(name); }
@@ -129,12 +169,12 @@ const uint32_t *ad_art(const char *name, int *w, int *h)
  * vehicle: 0 for men, 1, or with a raised barrel the height of the resting picture. */
 static void place(const Canvas *c, const Image *im, int left, int foot, int flip, unsigned alpha, const uint16_t *tint, int blades, int vehicle)
 {
-    enum { MW = 384, MH = 80, GW = 256, GH = 16 };
+    enum { MW = 900, MH = 80, GW = 700, GH = 16 };    /* as wide as a train; what is wider gets no shadow */
     static uint8_t mask[MH][MW];
     static uint32_t ground[GH][GW];
     int low[GW], base = 0, w = im->w, h = im->h, body = vehicle > 1 ? vehicle : h;
     if (!vehicle) base = h - 1;                 /* the ground, also while no foot touches it */
-    if (w > GW || w + body / 2 + 8 > 320 || w + h / 2 + 8 > MW) { blit(c, im, left, foot - h, flip, alpha, tint); return; }
+    if (w > GW || w + body / 2 + 8 > MW || w + h / 2 + 8 > MW) { blit(c, im, left, foot - h, flip, alpha, tint); return; }
 #define AT(i, j) (im->px[(j) * w + (flip ? w - 1 - (i) : (i))] >> 24)
     for (int i = 0; i < w; i++) {
         low[i] = -1;
@@ -795,6 +835,23 @@ static const Image *pose(int type, int rank, int frame)
     return im[type][rank][frame];
 }
 
+/* Vehicles seen by the field's own camera have pictures of their own for the left side, l<n>_r<rank>_<frame>, that face right: the
+ * light comes from the upper left on both. NULL = none, the right side's picture is mirrored. */
+static const Image *left_pose(int type, int rank, int frame)
+{
+    static const Image *im[UNIT_TYPES][4][4];
+    static uint8_t asked[UNIT_TYPES][4][4];
+    if (type < 0 || type >= UNIT_TYPES) return NULL;
+    rank &= 3; frame &= 3;
+    if (!asked[type][rank][frame]) {
+        char name[24];
+        snprintf(name, sizeof name, "l%d_r%d_%d", type, rank, frame);
+        im[type][rank][frame] = find(name);
+        asked[type][rank][frame] = 1;
+    }
+    return im[type][rank][frame];
+}
+
 /* A gun with raised barrel, NULL at rest and for all that do not raise it. In a distant fight the game lays the gun in two
  * steps before it fires: animation frame 0 -> 1 -> 2 of the object ($0170BA). */
 #define RAISED 3                                /* + 1, + 2 (tools/hd/raised.py) */
@@ -1143,7 +1200,8 @@ static void draw_side(const Canvas *c, int s, int rank)
             int t = sd->dying[i]++;
             if (blown && vehicle) {
                 const Image *up = sd->laid[i];
-                if (frame < 3 && !air) stand(c, up ? up : rest, x, foot, flip, 256, k, up && rest ? rest->h : vehicle);
+                const Image *own = sd->left && vehicle && !up ? left_pose(sd->type, rank, 0) : NULL;
+                if (frame < 3 && !air) stand(c, up ? up : own ? own : rest, x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
                 explosion(c, (float)x, (float)foot + (air ? 30 * k : 0), k, frame > 5 ? 5 : frame, seed, air);
             } else {
                 const Image *im = pose(sd->type, rank, rider ? 6 : MARCH);
@@ -1159,7 +1217,9 @@ static void draw_side(const Canvas *c, int s, int rank)
             if (im) blit(c, im, x - im->w / 2, foot - (int)(26 * k) - im->h / 2 + (int)lrintf(sway), flip, 256, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
         } else if (vehicle) {
             const Image *up = sd->laid[i] = raised(sd->type, o);
-            stand(c, up ? up : pose(sd->type, rank, moved && pose(sd->type, rank, 1) ? (int)(sd->travel[i] / 5) & 3 : 0), x, foot, flip, 256, k, up && rest ? rest->h : vehicle);
+            int step_ = moved && pose(sd->type, rank, 1) ? (int)(sd->travel[i] / 5) & 3 : 0;
+            const Image *own = sd->left && !up ? left_pose(sd->type, rank, step_) : NULL;
+            stand(c, up ? up : own ? own : pose(sd->type, rank, step_), x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
         } else if (rider) {
             stand(c, pose(sd->type, rank, moved ? MARCH + ((int)(sd->travel[i] / cycle * GALLOP) + i * 5) % GALLOP : frame >= 3 ? 7 : 6), x, foot, flip, 256, k, vehicle);
         } else {

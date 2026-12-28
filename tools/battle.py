@@ -248,7 +248,7 @@ def hd_units():
     import struct
     path = ROOT / "build" / "hd" / "art.bin"
     with path.open("rb") as file:
-        if file.read(8) != b"ADHDART1":
+        if file.read(8) not in (b"ADHDART1", b"ADHDART2"):
             raise RuntimeError(f"高清图文件无效：{path}")
         count, = struct.unpack("<I", file.read(4))
         names = {file.read(36)[:24].split(b"\0")[0].decode() for _ in range(count)}

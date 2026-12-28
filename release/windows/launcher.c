@@ -11,7 +11,8 @@
  *                folder of its own name, so both can be installed side by side
  *   language     Chinese until the player chooses another one in the game (AD_LANG_DEFAULT)
  *   AD_ROM       path of the JP ROM, instead of the file dialog (tests)
- *   arguments    are passed on to the game (e.g. --max-frames 600)
+ *   arguments    are passed on to the game (e.g. --max-frames 600); but a file first, as Windows gives it when the
+ *                player drops one on the program, is a save game to be imported (import_save)
  *
  * Paths are UTF-8 throughout: the executables carry a manifest with the UTF-8 code page
  * (release/windows/utf8.manifest), so the A functions and fopen take UTF-8. What the player reads goes
@@ -22,12 +23,15 @@
  * Docs: docs/notes/windows.md
  */
 #include "../common/rompatch.h"
+#include "../common/savefile.h"
 
 #include <commdlg.h>
 #include <direct.h>
 #include <errno.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <tlhelp32.h>
 
 #define APP_NAME   "Advanced Daisenryaku HD CN"
 #define APP_TITLE  L"大战略 非官方高清重制版"
@@ -96,6 +100,78 @@ static int is_absolute(const char *p)
 {
     return p && ((((p[0] | 0x20) >= 'a' && (p[0] | 0x20) <= 'z') && p[1] == ':' &&
                   (p[2] == '\\' || p[2] == '/')) || (p[0] == '\\' && p[1] == '\\'));
+}
+
+/* ---- Import of a save game ------------------------------------------------------------------ */
+
+static int game_runs(void)
+{
+    PROCESSENTRY32W e;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    int found = 0;
+    e.dwSize = sizeof e;
+    if (all == INVALID_HANDLE_VALUE) return 0;
+    for (BOOL more = Process32FirstW(all, &e); more && !found; more = Process32NextW(all, &e)) found = !_wcsicmp(e.szExeFile, L"ADRecomp.exe");
+    CloseHandle(all);
+    return found;
+}
+
+/* 1: goes on to the game. The three places are replaced as a whole; what was there is copied first, and without that copy nothing
+ * is touched. ad-mapstart.bin may stay: its records belong to the old saves' checksums and fit no other save. */
+static int import_save(const char *file, const char *data)
+{
+    char msg[1600], dir[RP_PATH_MAX + 64], from[RP_PATH_MAX + 64], to[RP_PATH_MAX + 128], stamp[32];
+    size_t len = 0;
+    int slots = 0, n = 0, tests = getenv("AD_ROM") != NULL;
+    uint8_t *raw = read_file(file, &len, SAVE_SIZE), *save = save_import(raw, len, &slots);
+    free(raw);
+    if (!save) {
+        alert("这个文件里没有本游戏的存档，什么都没有改动。\n\n"
+              "可以导入：日版原版在模拟器里的电池存档（一般是 .srm 或 .sav），或本程序的 ad-tr.srm。\n"
+              "不能导入：模拟器的即时存档（save state）、压缩包和 ROM。请先在模拟器里读出即时存档，"
+              "用游戏自己的菜单保存，再导入 .srm 文件。", 0);
+        return 0;
+    }
+    if (!tests && game_runs()) {
+        free(save);
+        alert("游戏正在运行。请先退出游戏，再导入存档。", 0);
+        return 0;
+    }
+    snprintf(from, sizeof from, "%s\\ad-tr.srm", data);
+    if (GetFullPathNameA(file, sizeof to, to, NULL) && !_stricmp(to, from)) {
+        free(save);
+        alert("这就是正在使用的存档，不需要导入。", 0);
+        return 0;
+    }
+    char which[64] = "";
+    for (int k = 0; k < 3; k++) if (slots >> k & 1) { snprintf(which + strlen(which), sizeof which - strlen(which), "%s%d", n ? "、" : "", k + 1); n++; }
+    snprintf(msg, sizeof msg, "找到 %d 个存档，在位置 %s。\n\n"
+        "导入后，游戏内的 3 个存档位置会全部换成这个文件的内容。现在的存档会先备份。快速存档不受影响。\n\n导入吗？", n, which);
+    if (!alert(msg, 1) && !tests) { free(save); return 0; }
+
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
+    snprintf(dir, sizeof dir, "%s\\导入前的存档-%s", data, stamp);
+    int ok = 1;
+    if (exists(from)) {
+        ok = mkdirs(dir);
+        snprintf(to, sizeof to, "%s\\ad-tr.srm", dir);
+        ok = ok && copy_file(from, to);
+        snprintf(from, sizeof from, "%s\\ad-mapstart.bin", data);
+        snprintf(to, sizeof to, "%s\\ad-mapstart.bin", dir);
+        if (exists(from)) ok = ok && copy_file(from, to);
+        snprintf(from, sizeof from, "%s\\ad-tr.srm", data);
+    } else dir[0] = 0;
+    ok = ok && write_file(from, save, SAVE_SIZE);
+    free(save);
+    if (!ok) {
+        alert("导入失败，原来的存档没有改动。请检查磁盘空间，以及数据文件夹能否写入。", 0);
+        return 0;
+    }
+    snprintf(msg, sizeof msg, "导入完成。游戏启动后，在标题菜单选“继续游戏”，或在地图里打开存档菜单读取。%s%s",
+        dir[0] ? "\n\n原来的存档备份在：\n" : "", dir);
+    alert(msg, 0);
+    return 1;
 }
 
 /* ---- Process -------------------------------------------------------------------------------- */
@@ -230,6 +306,13 @@ int main(int argc, char **argv)
         if (exists(from)) copy_file(from, path);
     }
 
+    int first = 1;
+    if (argc > 1 && argv[1][0] != '-') {
+        if (argc > 2 && argv[2][0] != '-') { alert("一次只能导入一个存档文件。", 0); return 0; }
+        if (!import_save(argv[1], data)) return 0;
+        first = 2;
+    }
+
     SetEnvironmentVariableA("GENESIS_USER_DIR", data);
     SetEnvironmentVariableA("GENESIS_NO_LAUNCHER", "1");
     snprintf(path, sizeof path, "%s\\pack.bin", dir);
@@ -246,7 +329,7 @@ int main(int argc, char **argv)
     static char cmd[32768];
     cmd[0] = 0;
     append_arg(cmd, sizeof cmd, game);
-    for (int i = 1; i < argc; i++) append_arg(cmd, sizeof cmd, argv[i]);
+    for (int i = first; i < argc; i++) append_arg(cmd, sizeof cmd, argv[i]);
     append_arg(cmd, sizeof cmd, rom);
 
     STARTUPINFOA si;

@@ -449,10 +449,10 @@ static int  music_get(void)  { return ad_music_volume() / 10; }
 static void music_set(int v) { ad_music_set_volume(v * 10); }
 static int  effect_get(void)  { return ad_effect_volume() / 10; }
 static void effect_set(int v) { ad_effect_set_volume(v * 10); }
-static const Slider s_bar_music = { 11, music_get, music_set }, s_bar_effect = { 11, effect_get, effect_set };
+static const Slider s_bar_music = { 21, music_get, music_set }, s_bar_effect = { 21, effect_get, effect_set };
 static const Slider s_bar_speed = { SPEEDS, speed_get, speed_set }, s_bar_hold = { SPEEDS, hold_get, hold_set },
                     s_bar_turn = { 7, ad_ff_turn_speed, ad_ff_set_turn_speed }, s_bar_battle = { 4, ad_ff_battle, ad_ff_set_battle },
-                    s_bar_volume = { 11, volume_get, volume_set };
+                    s_bar_volume = { 21, volume_get, volume_set };
 static void slide(const Slider *b, int v) { b->set(v < 0 ? 0 : v >= b->n ? b->n - 1 : v); }
 
 static const char *v_turn(void)  { static const char *const n[7] = { "关", "2x", "4x", "8x", "16x", "32x", "不限速" }; return n[ad_ff_turn_speed()]; }
