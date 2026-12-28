@@ -217,6 +217,14 @@ is that character, wherever the copy of the font lies (the blue rows of the list
 The intro's lettering is art: `intro_scene` draws the title (sprites with tiles `$3B7-$4D0`) and the two magazines of the credits
 from `title0-2` / `credit0-1` in Chinese; with the art off (F10) the originals show.
 
+## Units against the ground
+
+The ground is 14 % less colourful and 5 % darker than painted, done once when a chunk is made (`AD_CALM_GROUND`, `ad_ground.h`); units, minimap,
+battles and the game's own picture stay as they are. The user chose this from samples. Stronger steps (80/90 %, 70/84 %) make the map grey without
+parting the dark blue-grey German units from it any better. Built but off (`AD_UNIT_RIM`): a dark rim of 2 HD pixels (1 in the far view) round every
+unit picture (`rim_of`, worked out once per picture) and 8 % more light on the units (`icon_tint`). Also tried: a light halo, the army's colour round
+the units or in their hex.
+
 ## Speed
 
 `tools/perf_hd.py` prints the time per frame; it has to stay below 16.7 ms. What keeps it there:

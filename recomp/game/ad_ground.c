@@ -654,6 +654,15 @@ static void paint_chunk(Chunk *c, int cx0, int cy0)
             for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) e |= id[(y + j > CPX + 1 ? CPX + 1 : y + j) * (CPX + 2) + (x + i > CPX + 1 ? CPX + 1 : x + i)] != a;
             if (e && !s_no_grid) *d = mix(*d, 0x141C0Au, 118);
         }
+#if AD_CALM_GROUND
+    for (int i = 0; i < CPX * CPX; i++) {           /* the ground a little greyer (86 %) and darker (95 %) than the units on it */
+        uint32_t p = c->px[i];
+        if (!(p & 0xFFFFFFu)) continue;
+        int r = (int)(p >> 16 & 255u), g = (int)(p >> 8 & 255u), b = (int)(p & 255u), y = (r * 77 + g * 150 + b * 29) >> 8;
+        r = ((y * 36 + r * 220) >> 8) * 243 >> 8; g = ((y * 36 + g * 220) >> 8) * 243 >> 8; b = ((y * 36 + b * 220) >> 8) * 243 >> 8;
+        c->px[i] = (p & 0xFF000000u) | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+#endif
     for (int y = 0; y < CPX / 2; y++)
         for (int x = 0; x < CPX / 2; x++) {
             const uint32_t *p = &c->px[y * 2 * CPX + x * 2];

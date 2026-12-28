@@ -213,7 +213,15 @@ static const uint16_t *icon_tint(unsigned type, unsigned pal)
     static const uint16_t red_air[3] = { 280, 245, 236 };
     int any = type == 318 || type == 330 || (type >= 334 && type <= 339) || type == 350 || type == 351 || type == 421 || type == 422 ||
               (type >= 570 && type <= 574) || type == 590 || (type >= 605 && type <= 607) || type == 626 || (type >= 683 && type <= 685);
-    return any ? common[pal] : pal == 1 && unit_kind(type) == U_AIR ? red_air : s_army_tint[pal];
+    const uint16_t *t = any ? common[pal] : pal == 1 && unit_kind(type) == U_AIR ? red_air : s_army_tint[pal];
+#if AD_UNIT_RIM
+    static uint16_t lit[3][4][3];               /* 8 % more light than their real paint */
+    uint16_t *l = lit[any ? 0 : t == red_air ? 1 : 2][pal];
+    for (int i = 0; i < 3; i++) l[i] = (uint16_t)(t[i] * 108u / 100u);
+    return l;
+#else
+    return t;
+#endif
 }
 /* Ships, trains and the flak tower: the game puts one picture together from all ten objects. */
 static int is_whole(unsigned type) { return unit_kind(type) == U_SHIP || (type >= 625 && type <= 632); }
@@ -277,6 +285,51 @@ static const Image *small_icon(unsigned type, int zoom, int part, int width)
     made[n].w = w; made[n].h = h; made[n].px = px;
     return &made[n++];
 }
+/* The dark rim that parts a unit from the ground: 2 HD pixels of the near map, 1 of the far one. It is worked out once for a picture. */
+#if AD_UNIT_RIM
+enum { RIM = 3, RIMS = 4096 };                  /* room round the picture; more places than there are icons and small ones */
+static const Image *rim_of(const Image *im, int zoom)
+{
+    static struct { const Image *of; Image rim; } made[RIMS];
+    unsigned h = (unsigned)((uintptr_t)im >> 4) * 2654435761u >> 20, tries = 0;
+    for (; made[h].of && made[h].of != im; h = (h + 1) & (RIMS - 1)) if (++tries == RIMS) return NULL;
+    Image *r = &made[h].rim;
+    if (made[h].of) return r;
+    r->w = im->w + 2 * RIM; r->h = im->h + 2 * RIM;
+    uint32_t *px = calloc((size_t)(r->w * r->h), sizeof *px);
+    if (!px) return NULL;
+    float wide = 2.f / (float)zoom;
+    for (int y = 0; y < r->h; y++) for (int x = 0; x < r->w; x++) {
+        float best = 99;
+        for (int j = -RIM; j <= RIM; j++) for (int i = -RIM; i <= RIM; i++) {
+            int u = x - RIM + i, v = y - RIM + j;
+            if (u < 0 || v < 0 || u >= im->w || v >= im->h) continue;
+            unsigned a = im->px[v * im->w + u] >> 24;
+            if (a < 90) continue;
+            float d = sqrtf((float)(i * i + j * j)) + (a < 200 ? .5f : 0);
+            if (d < best) best = d;
+        }
+        float k = wide + .5f - best;
+        if (k > 0) px[y * r->w + x] = (uint32_t)(205 * (k > 1 ? 1 : k)) << 24 | 0x080C0Au;
+    }
+    r->px = px;
+    made[h].of = im;
+    return r;
+}
+static void rim(const Canvas *c, const Image *im, int left, int top, int flip, int zoom)
+{
+    static const uint16_t plain[3] = { 256, 256, 256 };
+    blit(c, rim_of(im, zoom), left - RIM, top - RIM, flip, 256, plain);
+}
+#else
+static void rim(const Canvas *c, const Image *im, int left, int top, int flip, int zoom) { (void)c; (void)im; (void)left; (void)top; (void)flip; (void)zoom; }
+#endif
+/* A picture that stands on the map, with its rim. */
+static void stand_unit(const Canvas *c, const Image *im, int left, int foot, int flip, const uint16_t *tint, int blades, int zoom)
+{
+    rim(c, im, left, foot - im->h, flip, zoom);
+    place(c, im, left, foot, flip, 256, tint, blades, 1);
+}
 /* A symbol in front of other pictures, parted from them by a dark seam. */
 static void blit_seamed(const Canvas *c, const Image *im, int left, int top, int zoom, const uint16_t *tint)
 {
@@ -309,18 +362,18 @@ static void draw_group(const Canvas *c, unsigned type, unsigned partner, unsigne
         if (piece) {
             int foot_row = y + Q(29) - im->h;
             if (foot_row > y - Q(5)) foot_row = y - Q(5);
-            place(c, piece, x + Q(46) - piece->w, foot_row, 1, 256, icon_tint(gun, pal), blades, 1);
+            stand_unit(c, piece, x + Q(46) - piece->w, foot_row, 1, icon_tint(gun, pal), blades, zoom);
         }
-        place(c, im, gun ? x - Q(45) : x - im->w / 2, y + Q(25), 0, 256, tint, blades, 1);
+        stand_unit(c, im, gun ? x - Q(45) : x - im->w / 2, y + Q(25), 0, tint, blades, zoom);
         im = foot ? small_icon(foot, zoom, armed_icon(foot, zoom) ? P_HEAD : P_ALL, unit_kind(foot) == U_RIDERS ? 26 : 32) : NULL;
         if (im) blit_seamed(c, im, x - Q(33), y - Q(34), zoom, icon_tint(foot, pal));
         return;
     }
-    if (car && (im = small_icon(car, zoom, P_ALL, 60))) place(c, im, x + Q(42) - im->w, y - Q(gun ? 11 : 2), 0, 256, icon_tint(car, pal), blades, 1);
-    if (piece) place(c, piece, x + Q(46) - piece->w, car ? y + Q(3) : y - Q(2), 1, 256, icon_tint(gun, pal), blades, 1);
+    if (car && (im = small_icon(car, zoom, P_ALL, 60))) stand_unit(c, im, x + Q(42) - im->w, y - Q(gun ? 11 : 2), 0, icon_tint(car, pal), blades, zoom);
+    if (piece) stand_unit(c, piece, x + Q(46) - piece->w, car ? y + Q(3) : y - Q(2), 1, icon_tint(gun, pal), blades, zoom);
     int left = x - Q(45), kind = unit_kind(type);
     if (kind == U_GUN) {
-        if ((im = small_icon(type, zoom, P_ALL, 68))) place(c, im, left, y + Q(24), 0, 256, tint, blades, 1);
+        if ((im = small_icon(type, zoom, P_ALL, 68))) stand_unit(c, im, left, y + Q(24), 0, tint, blades, zoom);
         return;
     }
     int armed = armed_icon(type, zoom);
@@ -342,8 +395,8 @@ static void draw_icon(const Canvas *c, const uint8_t *r, int x, int y, int zoom)
      * horse's head is a symbol and floats, without shadow or grass, and so do aircraft and ships. */
     int left = x - im->w / 2, top = y - im->h / 2;
     if (partner || gun) draw_group(c, type, partner, gun, x, y, zoom, pal);
-    else if (stands) place(c, im, left, top + im->h, 0, 256, tint, 2 * k, 1);
-    else blit(c, im, left, top, 0, 256, tint);
+    else if (stands) stand_unit(c, im, left, top + im->h, 0, tint, 2 * k, zoom);
+    else { rim(c, im, left, top, 0, zoom); blit(c, im, left, top, 0, 256, tint); }
     if (r[4] & 0x20u) {                         /* carries a unit: the game's white square, top left */
         static const uint8_t box[5] = { 0, 14, 10, 14, 0 };
         for (int j = 0; j < 5 * k; j++) for (int i = 0; i < 5 * k; i++)
@@ -1848,6 +1901,14 @@ static void put_text(const Cell *c, int cells, int sprite, const uint16_t *glyph
     }
 }
 
+/* A name that is being typed ($00698E, Esc of the map editor's "Edit" and the hidden scenario settings): the cursor lies on some of its
+ * letters, not on all. The letters are what the player needs to see then. */
+static int typed(const Cell *c)
+{
+    if (r32(0xE422) != 0xFFC810u) return 0;       /* the screen's list begins with the first army's name */
+    for (int k = 1; k < NAME; k++) if (c[k].paper != c[0].paper) return 1;
+    return 0;
+}
 /* A row of cells: whole names (8 cells, the rest blank as the ROM keeps them) and labels. */
 static void text_row(const Cell *c, int n, int sprite, int battle)
 {
@@ -1860,6 +1921,7 @@ static void text_row(const Cell *c, int n, int sprite, int battle)
             int k = 0;
             while (k < NAME && c[i + k].code >= 0) { code[k] = (uint8_t)c[i + k].code; k++; }
             const Name *name = k == NAME ? name_of(code, s_scenarios) : NULL;
+            if (name && !sprite && typed(&c[i])) { i += NAME; continue; }
             if (name) { put_text(&c[i], NAME, sprite, name->glyph[0], name->m, 0, c[i].ink, c[i].paper); i += NAME; continue; }
         }
         for (int a = 0; a < s_labels; a++) {
@@ -1938,6 +2000,10 @@ static void collect_text(const GVDP *v, int battle, int map)
             c->code = (e & 0x1800u) ? -1 : tile_code(v, c->tile, &c->ink, &c->paper);
             if (c->code == -2) c->code = 0x14;
         }
+        for (int x = 0; r < 3 && x + 3 < 40; x++)   /* the settings' last head, UNIT: its T has a tile of its own */
+            if (row[x].code == 0x29 && row[x + 1].code == 0x22 && row[x + 2].code == 0x1D && row[x + 3].code == -1 && r32(0xE422) == 0xFFC810u) {
+                row[x + 3].code = 0x28; row[x + 3].ink = row[x].ink; row[x + 3].paper = row[x].paper;
+            }
         text_row(row, 40, 0, battle);
         if (battle)                             /* the INITIATIVE plate: tiles of its own */
             for (int x = 0; x + 7 <= 40; x++)

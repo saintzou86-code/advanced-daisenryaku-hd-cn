@@ -23,6 +23,14 @@ Ground ad_ground_name(unsigned name);                   /* of a terrain name ind
 void ad_ground_init(void);                              /* once the art file is loaded; 0 images missing = off */
 int  ad_ground_ready(void);
 int  ad_ground_update(const AdMapView *w);              /* 1 = the view's ground has to be drawn again */
+/* Units stand out from the map: a little less colour and light in the ground (-DAD_CALM_GROUND=0: as painted). A dark rim round the
+ * units and more light on them were tried and are off (-DAD_UNIT_RIM=1). docs/notes/hd-art.md, "Units against the ground". */
+#ifndef AD_CALM_GROUND
+#define AD_CALM_GROUND 1
+#endif
+#ifndef AD_UNIT_RIM
+#define AD_UNIT_RIM 0
+#endif
 int  ad_ground_draw(const AdMapView *w, const uint8_t *flags, uint32_t *out, int stride);   /* 1 = no hole left */
 /* The strategic map of the enemy's turn: hex (X, Y) at screen (8 + 4X, 8 + 3Y), odd rows 2 px to the
  * right. out = 1280 x OVERVIEW_H HD pixels, 0 = off the map. Returns 1 when it was drawn anew. */

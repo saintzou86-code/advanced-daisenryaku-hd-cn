@@ -45,6 +45,17 @@ and the record's Text is replaced (for QUIT GAME the quit event is sent), and th
 flipped beforehand (its `eori` restores it) and the two SRAM bytes are put back at its exits
 (`$005FF2`, `$006000`). jp/en have no strings and keep four rows.
 
+## Map editor (hidden, the game's own)
+
+- **Open:** title menu, right, left (`$FFCAF4` = 1), then STANDARD: the menu's last row is "Edit" (`$0EF485` -> `$006304`) in place of "Start".
+  A scenario may be loaded first.
+- **Mode** `$FFCDE6`: 1 terrain (B chooses from 68 kinds, `$00A210`, A places), 2 units (Start changes to it and on to the next army; A on an
+  empty hex buys, on a unit disbands). C, C: the map menu with one row more, "Settings" (`$010246` -> `$00698E`).
+- **Settings** `$00698E`, also after loading a scenario with up, up, up, C: names, player, number of units, money, alliances, days, climate, kinds
+  of units. **Names are typed letter by letter**; the HD text shows such a name in its letters while the cursor is in it (`typed` in `ad_hd.c`), else
+  its Chinese form lies over what one types. `tools/test_editor.py`.
+- Source of the two button sequences: sega.jp, album of the game; GameFAQs.
+
 ## Title card (HD art only)
 
 A label in the manner of a cartridge of about 1990, our own design, stands above the menu: HD pixels (80, 12), 1120 x 284; the
