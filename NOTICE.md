@@ -21,7 +21,7 @@ Source: <https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn>
 
 Full-colour HD art and its renderer, Simplified Chinese translation (translated and proofread by Claude Opus 5.6 from the Japanese
 original) and fonts, the card on the title menu, minimap, mouse, Esc menu, save states, the optional
-rules, the music of a military band, framework patches 0016 to 0025, build and packaging on Windows.
+rules, the music of a military band, framework patches 0016 to 0026, build and packaging on Windows.
 
 ## segagenesisrecomp
 

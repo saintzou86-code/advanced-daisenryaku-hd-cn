@@ -1,0 +1,47 @@
+From 29b0fad6c7f7848d138c99371895294b7c9e4b99 Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:04:40 -0800
+Subject: [PATCH] No input method: keys are buttons, a Chinese or Japanese one
+ took the letters
+
+---
+ runner/main.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/runner/main.c b/runner/main.c
+index 54ff252..e9d1394 100644
+--- a/runner/main.c
++++ b/runner/main.c
+@@ -17,6 +17,7 @@
+ #ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include <SDL2/SDL_syswm.h>
+ #include <io.h>
+ #endif
+ #ifndef _WIN32
+@@ -3138,6 +3139,21 @@ int main(int argc, char *argv[])
+         fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
+         return 1;
+     }
++    /* Keys are buttons here, never text. SDL begins with text input on, and an input method (Chinese, Japanese) then takes the letters
++     * before the game sees them. Off for SDL, and the window gets no input context, whichever has the focus first. */
++    SDL_StopTextInput();
++#ifdef _WIN32
++    {
++        SDL_SysWMinfo wm;
++        SDL_VERSION(&wm.version);
++        HMODULE imm = LoadLibraryA("imm32.dll");
++        typedef BOOL (WINAPI *AssociateEx)(HWND, HANDLE, DWORD);
++        AssociateEx associate = imm ? (AssociateEx)(void *)GetProcAddress(imm, "ImmAssociateContextEx") : NULL;
++        int off = associate && SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS &&
++                  associate(wm.info.win.window, NULL, 0);
++        fprintf(stderr, "[INPUT] input method %s\n", off ? "off" : "not changed");
++    }
++#endif
+     fprintf(stderr, "[VIDEO] window %dx%d (%s)\n", win_w, win_h,
+             (custom_video_on || ws_armed()) ? "16:9 widescreen" : "4:3");
+ 
+-- 
+2.56.1.windows.2
+

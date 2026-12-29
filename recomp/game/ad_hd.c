@@ -260,7 +260,11 @@ static const uint16_t *icon_tint(unsigned type, unsigned pal)
     for (int i = 0; i < 3; i++) l[i] = (uint16_t)(t[i] * 108u / 100u);
     return l;
 #else
-    return t;
+    if (!ad_ground_low()) return t;
+    static uint16_t clear[3][4][3];             /* on the calmer ground 12 % more light */
+    uint16_t *l = clear[any ? 0 : t == red_air ? 1 : 2][pal];
+    for (int i = 0; i < 3; i++) l[i] = (uint16_t)(t[i] * 112u / 100u);
+    return l;
 #endif
 }
 /* Ships, trains and the flak tower: the game puts one picture together from all ten objects. */
@@ -573,6 +577,7 @@ typedef struct {
     const Image *laid[OBJECTS];                 /* the raised barrel shown last, NULL = at rest */
     struct { int x, y; unsigned tile; } part[40];       /* whole units: their sprites at the start */
     int parts, age_all, up, hit;
+    int first_x;                                /* a railway gun: where its object stood at first, HD; the camera moves it */
     float hit_x, hit_y;
     int ship, rest, shift;                      /* drawn by ad_sea.c; x of its first object at rest; HD pixels the camera has left it behind */
 } Side;
@@ -861,6 +866,20 @@ static const Image *raised(int type, unsigned o)
     return (frame == 1 || frame == 2) && !(code >= 0x16880u && code < 0x16B20u) ? pose(type, (int)(r16(o + 4) & 3u), RAISED + (int)frame) : NULL;
 }
 
+/* The railway guns 630-632 are laid too, by code of their own ($016D52): +4 of the object is 1 for 90 V-ints, 2 for 10, then 3. */
+static const Image *laid_whole(int type, unsigned o)
+{
+    unsigned step = r16(o + 4);
+    return type >= 630 && type <= 632 && g_ram[0xCDC5] == 1 && r32(o) && (step == 2 || step == 3) ? pose(type, 0, RAISED + (int)step - 1) : NULL;
+}
+static void whole_place(const Side *sd, unsigned o, const Image *im, int *x, int *foot)
+{
+    *foot = sd->type == 625 ? 736 : 606;
+    *x = sd->left ? 24 + im->w / 2 : 1280 - 24 - im->w / 2;
+    if (im->w > 616) *x = sd->left ? 640 - im->w / 2 - 20 : 640 + im->w / 2 + 20;
+    if (sd->type >= 630 && sd->type <= 632 && g_ram[0xCDC5] == 1 && !sd->left && r32(o)) *x += ((int32_t)r32(o + 0x10) >> 14) - sd->first_x;
+}
+
 /* ---- ships and the sea (ad_sea.c) ---- */
 static int s_wet[2];                            /* the left, the right half of the field is water */
 static uint8_t s_slot[32];                      /* what a shot's object showed last: 1 a burst, 2 water thrown up, 3 it flew */
@@ -988,6 +1007,7 @@ static void read_whole(Side *sd, int s)
     if (!is_whole((unsigned)sd->type)) return;
     int learn = sd->age_all++ < 4, hx = 0, hy = 0, hits = 0;
     sd->up = 0;
+    if (learn) sd->first_x = (int32_t)r32(object_base(s) + 0x10) >> 14;
     for (int k = 0; k < s_bsprs; k++) {
         BSprite *b = &s_bspr[k];
         if (b->unit != -1 || (b->x + b->w / 2 < 160) != sd->left || b->x <= -40 || b->y >= 184) continue;
@@ -998,6 +1018,8 @@ static void read_whole(Side *sd, int s)
             sd->part[sd->parts].x = b->x; sd->part[sd->parts].y = b->y; sd->part[sd->parts++].tile = b->tile;
             own = 1;
         }
+        /* A railway gun that is laid gets other sprites for its barrel. Nobody fires back at it in a distant fight: they are its own, no hits. */
+        if (!own && sd->type >= 630 && sd->type <= 632 && g_ram[0xCDC5] == 1 && !sd->left && !is_shot(b)) own = 1;
         if (own) { b->unit = s * OBJECTS; sd->up++; }
         else if (small) continue;
         else if (is_shot(b)) b->unit = SHOT;
@@ -1147,10 +1169,11 @@ static void draw_whole(const Canvas *c, int s)
     }
     const Image *im = pose(sd->type, 0, 0);
     if (!sd->art || !im) return;
-    int foot = sd->type == 625 ? 736 : 606, x = sd->left ? 24 + im->w / 2 : 1280 - 24 - im->w / 2;
-    if (im->w > 616) x = sd->left ? 640 - im->w / 2 - 20 : 640 + im->w / 2 + 20;
+    int foot, x;
+    whole_place(sd, o, im, &x, &foot);
     if (!sd->up) return;
-    stand(c, im, x, foot, sd->left, 256, 1, 1);
+    const Image *up = laid_whole(sd->type, o);
+    stand(c, up ? up : im, x, foot, sd->left, 256, 1, up ? im->h : 1);
     if (sd->hit) explosion(c, sd->hit_x, sd->hit_y + 24, 1.25f, (sd->hit / 5) > 5 ? 5 : sd->hit / 5, (unsigned)(s * 7 + 3), 1);
 }
 
@@ -1297,7 +1320,7 @@ static int mouth(const Image *im, const Image *rest, float *x, float *y)
 static void muzzle(const Side *sd, int s, int i, int what, float *mx, float *my)
 {
     unsigned o = object_base(s) + (unsigned)i * 0x40u;
-    int rank = (int)(r16(o + 4) & 3u), kind = unit_kind((unsigned)sd->type), rider = kind == U_RIDERS, vehicle = kind != U_MEN && !rider;
+    int whole = is_whole((unsigned)sd->type) && !sd->ship, rank = whole ? 0 : (int)(r16(o + 4) & 3u), kind = unit_kind((unsigned)sd->type), rider = kind == U_RIDERS, vehicle = kind != U_MEN && !rider;
     const Image *im = pose(sd->type, rank, vehicle ? 0 : rider ? 7 : 4);
     float k = s_rank_size[rank], f = sd->left ? 1.0f : -1.0f, w = im ? (float)im->w : 60, h = im ? (float)im->h : 50, ahead, up;
     if (kind == U_AIR) {
@@ -1306,12 +1329,19 @@ static void muzzle(const Side *sd, int s, int i, int what, float *mx, float *my)
     } else {
         ahead = !vehicle ? (rider ? 8 * k + .293f * w : -12 * k + .5f * w) : what == S_ROCKET ? .12f * w : what == S_BULLET ? .3f * w : .5f * w + 12 * k;
         up = h * (!vehicle ? (rider ? .62f : .85f) : what == S_ROCKET ? .9f : kind == U_GUN ? .8f : .74f);
-        const Image *high = vehicle && what == S_SHELL ? raised(sd->type, o) : NULL;
+        const Image *high = vehicle && what == S_SHELL ? whole ? laid_whole(sd->type, o) : raised(sd->type, o) : NULL;
         float x, y;
         if (high && im && mouth(high, im, &x, &y)) {
             ahead = .5f * w - x + 20 * k;       /* draw_side sets vehicles 20 ahead, stand 2 lower */
             up = (float)high->h - y - 2;
         }
+    }
+    if (whole && im) {                          /* one picture for the whole side, set by draw_whole */
+        int x, foot;
+        whole_place(sd, o, im, &x, &foot);
+        *mx = (float)x + f * (ahead - 20 * k);
+        *my = (float)foot - up;
+        return;
     }
     *mx = (fixed(o + 0x10) - 128) * Z4 + f * ahead;
     *my = ((float)(int)r16(o + 0x14) - 128) * Z4 - up;
@@ -1469,6 +1499,12 @@ static void read_shots(void)
                 if (what == S_SHELL) ad_sea_gun(!sd->left, p.x, p.y, f / len, -far_ / len, p.k, calibre(sd->type));
                 else if (what == S_BULLET || what == S_CANNON || what == S_ROCKET) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, .7f);
                 goto known;
+            }
+            if (sd->art && !sd->ship && sd->type >= 630 && sd->type <= 632 && distant()) {
+                float mx, my;
+                muzzle(sd, q->side, 0, what, &mx, &my);
+                q->ox = mx - x; q->oy = my - y;
+                best = 0; from = 0;
             }
             if (best > 230) q->ox = q->oy = 0;
             else if (from >= 0) s_fired[q->side][from]++;

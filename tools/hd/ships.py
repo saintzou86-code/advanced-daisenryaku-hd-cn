@@ -827,9 +827,15 @@ MAKE = {671: destroyer, 672: light_cruiser, 673: heavy_cruiser, 674: battleship,
 
 # Where the stem meets the water on the left side of the field, pixels per metre there, how far the ship is turned to the
 # viewer (0 = side on), focal length in pixels, column of the vanishing point.
-PLACE = {
-    671: (66, 612, 8.2, 52, 1250, 330), 672: (60, 628, 7.4, 54, 1250, 330), 673: (56, 640, 7.0, 54, 1250, 330), 674: (52, 655, 6.6, 56, 1200, 330),
-    675: (50, 652, 6.6, 56, 1200, 330), 676: (92, 652, 6.3, 55, 1200, 330), 677: (84, 628, 7.4, 50, 1250, 330), 678: (56, 640, 7.0, 53, 1250, 330),
+PLACE = {                                       # turned by 50-56 degrees and nearer until 0.9: too steep for the sea behind them
+    671: (66, 584, 6.11, 42, 1875, 330),
+    672: (60, 598, 5.27, 42, 1875, 330),
+    673: (56, 609, 4.98, 42, 1875, 330),
+    674: (52, 622, 4.47, 42, 1800, 330),
+    675: (50, 620, 4.47, 42, 1800, 330),
+    676: (92, 620, 4.38, 42, 1800, 330),
+    677: (84, 598, 5.76, 42, 1875, 330),
+    678: (56, 609, 5.1, 42, 1875, 330),
     679: (90, 600, 9.4, 40, 1500, 330),
 }
 TORPEDO_VIEW = (30, 590, 8.3, 8, 1900, 330)      # the submarine side on, as the game shows it when torpedoes are fired

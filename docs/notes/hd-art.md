@@ -49,6 +49,10 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
   above in front, 5 in the last rank), one for each side (`u`, `l`: light from the upper left on both), four steps of the track. They
   are solids of our own, built after measures of the real shape, wearing the side paintings. Vehicles without a reference, trucks and
   towed guns keep the side view.
+- **Worn** (`worn.py`, the last step of `build_art.py`; `--plain` leaves it out for tools that put more pictures in first): vehicles, guns and
+  trains get dirt, chips and rust that stay in place through all poses, aircraft depth by size and haze, scenes 15 % less colour.
+- **"地图细节"** (`calm` in `ad_ground.c`, setting `map_detail`): low, the standard, works out calmer versions of the ground's pictures when they
+  are loaded and gives the units on the map 12 % more light. `tools/test_detail.py`.
 - **Turrets on the map** (`turrets.py`): 25 icons whose painting has the turret in a wrong place get it moved or scaled; the others are
   as painted.
 - **Turrets** stand where scale side views have them, in parts of the hull's length: Tiger I (369)
@@ -129,7 +133,8 @@ the shot; frame 2 stays to the end (RAM traces of 520, 548, 594, 595, 610, 624).
 - **Who:** `$087254` + 14 * word, word = type table `$02B1F2` + 34 * unit + `$14`: three pairs (first picture, number of
   pictures) from +2 for near fights, three from +8 for distant ones. Three distant pictures: 520, 521, 523, 525-530, 548,
   554-559, 594-607, 610-618, 620, 622-624. All of them have raised pictures but 622: its barrels are stubs
-  foreshortened inside the embrasures.
+  foreshortened inside the embrasures. The railway guns 630-632 are laid by code of their own ($016D52 -> $016D68 ->
+  $016D7E): +4 of the object is 1 for 90 V-ints, 2 for 10, then 3 (`laid_whole`; the original shows the barrel level, half, raised).
 - In a distant fight the firing side stands on the right, the computer's too; the target never fires back. Distant flak only
   aims at aircraft, 620 and 624 only at ships.
 - **Pictures:** `u<n>_r<rank>_4` half raised, `_5` raised. No rotation at run time. Guns drawn in code are drawn again with

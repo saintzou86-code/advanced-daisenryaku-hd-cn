@@ -12,7 +12,7 @@ void   ad_menu_vint(void);
 void   ad_menu_open_music(void);                        /* the music page, at the next frame */
 double ad_menu_speed(void);                             /* speed the player asked for, 1 = normal */
 void   ad_menu_row(int y, uint32_t *row, int width);    /* a short message over the HD frame */
-enum { AD_SAY_EMPTY, AD_SAY_FULL, AD_SAY_TOMORROW, AD_SAY_OTHER_PLACE, AD_SAY_AUTO, AD_SAY_AUTO_NOTHING };
+enum { AD_SAY_EMPTY, AD_SAY_FULL, AD_SAY_TOMORROW, AD_SAY_OTHER_PLACE, AD_SAY_AUTO, AD_SAY_AUTO_NOTHING, AD_SAY_MERGE };
 void   ad_menu_say(int what);                           /* shows one */
 void   ad_menu_say_supplied(int units, unsigned cost);
 void ad_menu_say_reward(unsigned type);

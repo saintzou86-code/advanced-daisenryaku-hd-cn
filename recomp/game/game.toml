@@ -308,6 +308,11 @@ kind = "game_hook"
 addr = 0x007E74
 kind = "game_hook"
 
+# Merging two units ($00EC28 reads the pad, $00EC2C: d7 = buttons before they are used): the mouse moves vehicles over.
+[[widescreen_site]]
+addr = 0x00EC2C
+kind = "game_hook"
+
 # Overview map: the held d-pad value before it is used (ad_spec.c, normal speed while a cursor moves).
 [[widescreen_site]]
 addr = 0x00FF32

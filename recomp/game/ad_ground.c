@@ -219,6 +219,9 @@ int ad_ground_links(int idx, int what)
     return m;
 }
 
+const char *ad_port_setting(const char *key);           /* ad_lang.c */
+void ad_port_store(const char *key, const char *value);
+
 /* ==== art ==== */
 
 enum { SNOWY = 2 };                             /* [0] plain, [1] under snow */
@@ -228,14 +231,70 @@ static const Image *s_port[SNOWY], *s_port_ruin[SNOWY], *s_fort[SNOWY], *s_bush[
 enum { X_GRASS, X_ROCK, X_ROUGH, X_ROAD, X_SOIL, X_MUD, X_SNOW, X_SAND, X_WATER, X_ICE, X_STONE, X_COUNT };
 static int s_ready;
 
+/* Every picture of the ground in two versions: as painted, and calmer, worked out here: textures without their fine grain, less contrast
+ * and colour in all, hardly any less in towns. Players found the painted map tiring after an hour, and blue units hard to see on it. */
+enum { PICTURES = 72 };
+static Image s_own[PICTURES];                   /* what the pointers above lead to; px is one of the two below */
+static const uint32_t *s_full[PICTURES];
+static uint32_t *s_calm[PICTURES];
+static int s_pictures, s_low = -1, s_redo;
+#define LUMA(r, g, b) ((r) * .30f + (g) * .59f + (b) * .11f)
+static uint32_t *calm(const Image *im)
+{
+    int tex_ = !strncmp(im->name, "tex_", 4), snow = !strcmp(im->name, "tex_snow"), w = im->w, h = im->h, n = w * h;
+    int built = !strncmp(im->name, "town", 4) || !strncmp(im->name, "capital", 7) || !strncmp(im->name, "ruin", 4) || !strncmp(im->name, "port", 4) ||
+                !strncmp(im->name, "hangar", 6) || !strncmp(im->name, "fort", 4);
+    float *a = malloc((size_t)n * 3 * sizeof *a), *b = malloc((size_t)n * 3 * sizeof *b), k[13], sum = 0, mean[3] = { 0, 0, 0 }, all = 0;
+    uint32_t *out = malloc((size_t)n * sizeof *out);
+    if (!a || !b || !out) { free(a); free(b); free(out); return NULL; }
+    for (int i = 0; i < n; i++) for (int c = 0; c < 3; c++) a[i * 3 + c] = (float)(im->px[i] >> (16 - 8 * c) & 255u);
+    if (tex_) {                                 /* they repeat: the blur goes round the edges */
+        for (int i = 0; i < 13; i++) sum += k[i] = expf(-(float)((i - 6) * (i - 6)) / (2 * 1.92f * 1.92f));
+        for (int pass = 0; pass < 2; pass++) {
+            const float *s = pass ? b : a;
+            float *d = pass ? a : b;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) {
+                float v = 0;
+                for (int i = 0; i < 13; i++) v += k[i] * s[(pass ? ((y + i - 6 + h) % h) * w + x : y * w + (x + i - 6 + w) % w) * 3 + c];
+                d[(y * w + x) * 3 + c] = v / sum;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) { float t = tex_ ? 1 : (float)(im->px[i] >> 24); all += t; for (int c = 0; c < 3; c++) mean[c] += a[i * 3 + c] * t; }
+    float contrast = tex_ ? .70f : built ? .93f : .76f, colour = built ? .93f : .80f, light_ = snow ? .964f : tex_ ? .982f : 1;
+    for (int i = 0; i < n; i++) {
+        float v[3];
+        for (int c = 0; c < 3; c++) { float m = all > 0 ? mean[c] / all : 0; v[c] = m + (a[i * 3 + c] - m) * contrast; }
+        float g = LUMA(v[0], v[1], v[2]);
+        uint32_t q = im->px[i] & 0xFF000000u;
+        for (int c = 0; c < 3; c++) { float t = (g + (v[c] - g) * colour) * light_; q |= (uint32_t)(t < 0 ? 0 : t > 255 ? 255 : t + .5f) << (16 - 8 * c); }
+        out[i] = im->px[i] >> 24 ? q : 0;
+    }
+    free(a); free(b);
+    return out;
+}
+static void calm_job(void *ctx, int i) { (void)ctx; Image im = s_own[i]; im.px = s_full[i]; s_calm[i] = calm(&im); }
+static void detail_set(void)
+{
+    if (s_low > 0 && s_pictures && !s_calm[0]) ad_parallel(s_pictures, calm_job, NULL);
+    for (int i = 0; i < s_pictures; i++) s_own[i].px = s_low > 0 && s_calm[i] ? s_calm[i] : s_full[i];
+}
+int ad_ground_low(void)
+{
+    if (s_low < 0) { const char *v = ad_port_setting("map_detail"); s_low = !(v && !strcmp(v, "high")); }
+    return s_low;
+}
+
 static const Image *need(const char *name, int n, int snow)
 {
     char b[24];
     if (n < 0) snprintf(b, sizeof b, "%s%s", name, snow ? "_s" : "");
     else snprintf(b, sizeof b, "%s%d%s", name, n, snow ? "_s" : "");
     const Image *im = ad_image(b);
-    if (!im) { fprintf(stderr, "[ADS] HD map: no picture %s in the art file\n", b); s_ready = 0; }
-    return im;
+    if (!im || s_pictures == PICTURES) { fprintf(stderr, "[ADS] HD map: no picture %s in the art file\n", b); s_ready = 0; return im; }
+    s_own[s_pictures] = *im;
+    s_full[s_pictures] = im->px;
+    return &s_own[s_pictures++];
 }
 void ad_ground_init(void)
 {
@@ -253,6 +312,8 @@ void ad_ground_init(void)
         s_hangar[w] = need("hangar", -1, w); s_hangar_ruin[w] = need("hangar_ruin", -1, w);
         s_port[w] = need("port", -1, w); s_port_ruin[w] = need("port_ruin", -1, w); s_fort[w] = need("fort", -1, w);
     }
+    ad_ground_low();
+    detail_set();
 }
 int ad_ground_ready(void) { return s_ready; }
 
@@ -777,6 +838,20 @@ static int terrain_changed(void)
     }
     return changed;
 }
+void ad_ground_detail(int low)
+{
+    s_low = low != 0;
+    ad_port_store("map_detail", low ? "low" : "high");
+    detail_set();
+    s_map_no++;                                 /* what is being painted is thrown away */
+    for (int i = 0; i < CX_N * CY_N; i++) {
+        Slot *s = &s_slot[i / CX_N][i % CX_N];
+        free(s->show);
+        s->show = NULL;
+        s->want++;
+    }
+    s_redo = 1;
+}
 typedef struct { int cx, cy; } Place;
 static void paint_place(void *ctx, int i)
 {
@@ -806,7 +881,8 @@ int ad_ground_update(const AdMapView *w)
 {
     static int key[5];
     int now[5] = { w->x0, w->y0, w->zf, w->w, w->h };
-    int redo = painters_collect() | (terrain_changed() != 0) | (memcmp(key, now, sizeof key) != 0);
+    int redo = painters_collect() | (terrain_changed() != 0) | (memcmp(key, now, sizeof key) != 0) | s_redo;
+    s_redo = 0;
     memcpy(key, now, sizeof key);
     if (redo) chunks_for((int)floorf((float)w->x0 / CHUNK), (int)floorf((float)w->y0 / CHUNK), (w->x0 + w->w) / CHUNK, (w->y0 + w->h) / CHUNK);
     painters_order(w->x0 + w->w / 2, w->y0 + w->h / 2);

@@ -6,6 +6,7 @@
  *   left click   map: cursor to the hex, then A; lists: the row, then A; elsewhere A
  *   right click  B (cancel)          middle click  C (map menu)
  *   wheel        lists: up / down one row
+ *   merging two units: a click left / right of the middle moves one vehicle to that side, a click on the panel below is A
  *
  * No 68000 code is changed and the framework is not patched. A mouse request enters the game's
  * own direction handling: both direction tables (map loop $008918, list cursor $007F00) map the
@@ -25,6 +26,7 @@
  *   $007E56  list engine $007D64: d7 = held d-pad (every 6 frames), before andi.w #$F
  *   $007E74  list engine: d1/d2 = column/row after the direction routine, before the store
  *            to $FFCD38/$FFCD39
+ *   $00EC2C  the picture where two units merge: d7 = buttons, before they are used
  *
  * The keyboard and pad keep working as before: a real d-pad press cancels a mouse target, and
  * nothing happens while the mouse is not moved or clicked. AD_MOUSE=0 turns it off.
@@ -53,6 +55,8 @@ int ad_mapzoom_screen_to_map(int gx, int gy, int *mx, int *my);   /* ad_mapzoom.
 #define SITE_MAP_STORE  0x00883Eu
 #define SITE_LIST_DPAD  0x007E56u
 #define SITE_LIST_STORE 0x007E74u
+#define SITE_MERGE_PAD  0x00EC2Cu
+#define MERGE_PANEL     168       /* first line of its panel, 320x224 screen */
 
 #define PAD_B     0x10u
 #define PAD_C     0x20u
@@ -108,6 +112,9 @@ static int s_list_req;
 static int s_list_click;
 static uint32_t s_list_click_vint;
 static int s_wheel_pending;                     /* + up, - down */
+
+static uint32_t s_merge_seen = 0x80000000u;
+static int s_merge_steps, s_merge_end;          /* vehicles to move over: - left, + right; the panel was clicked */
 
 static uint8_t s_press;                         /* synthetic buttons */
 static int s_press_left;
@@ -374,7 +381,10 @@ static void vint(void)
         }
     } else {
         s_lcol = s_unit_row = -1; s_list_click = 0; s_hover_rec = -1; s_wheel_pending = 0;
-        if (l && !map_active()) press(PAD_A);        /* other screens: briefings, turn screen ... */
+        if (seen(s_merge_seen)) {
+            if (l && s_gy >= MERGE_PANEL) s_merge_end = 1;
+            else if (l) s_merge_steps = clampi(s_merge_steps + (s_gx < 160 ? -1 : 1), -9, 9);
+        } else if (l && !map_active()) press(PAD_A);        /* other screens: briefings, turn screen ... */
     }
 
     if (s_press_left > 0) {
@@ -456,6 +466,15 @@ int ad_mouse_hook(uint32_t pc)
                 s_lcol = -1;
             }
         }
+        return 0;
+    case SITE_MERGE_PAD:
+        if (!seen(s_merge_seen)) { s_merge_steps = s_merge_end = 0; ad_menu_say(AD_SAY_MERGE); }
+        s_merge_seen = s_vint;
+        if (g_cpu.D[7] & 0x7Fu) { s_merge_steps = 0; return 0; }           /* the pad wins */
+        if (s_merge_steps) {
+            g_cpu.D[7] = (g_cpu.D[7] & ~0xFFu) | (s_merge_steps < 0 ? 0x04u : 0x08u);
+            s_merge_steps += s_merge_steps < 0 ? 1 : -1;
+        } else if (s_merge_end) { s_merge_end = 0; g_cpu.D[7] = (g_cpu.D[7] & ~0xFFu) | PAD_A; }
         return 0;
     case SITE_LIST_STORE:
         if (s_list_req) {

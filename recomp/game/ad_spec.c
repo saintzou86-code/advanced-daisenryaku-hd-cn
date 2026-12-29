@@ -714,7 +714,7 @@ static int ad_instruction_hook(uint32_t pc)
 {
     switch (pc) {
     /* Mouse control (ad_mouse.c, docs/notes/controls.md "Mouse") */
-    case 0x005222u: case 0x008828u: case 0x00883Eu: case 0x007E56u: case 0x007E74u:
+    case 0x005222u: case 0x008828u: case 0x00883Eu: case 0x007E56u: case 0x007E74u: case 0x00EC2Cu:
         if (pc == 0x008828u) { s_map_loop_vint = s_vints; ad_extra_map(); }
         if (pc == 0x008828u && s_soft_reset_armed && ad_cheat_win()) {
             s_restart_pc = AD_ARMY_BEATEN_PC;

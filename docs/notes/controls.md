@@ -253,6 +253,12 @@ the keyboard focus; the keyboard and pad keep working, a real d-pad press cancel
 | middle click | C (map menu) | C | C |
 | wheel | – | one row up / down | – |
 
+**Two units merge** (`$00EC28`): a click left or right of the middle moves one vehicle to that side, a click on the panel below (from line
+168) is A; a line of text says so. Before, any click was A and ended the turn of both units with nothing moved. `tools/test_merge.py` goes
+through it with the mouse, the pad and real key messages.
+
+**Input method:** the window has none (patch 0026). With a Chinese one switched on, SDL got only Esc of Z X C J Enter Esc.
+
 How (no 68000 code changed, no framework patch): both direction tables map the d-pad value 3
 (up + down, impossible on a pad) to `rts` (`$008958`, `$007F2C`). A mouse request turns the held
 d-pad value into 3 at `$008828` / `$007E56`, and at `$00883E` / `$007E74` the moved cursor

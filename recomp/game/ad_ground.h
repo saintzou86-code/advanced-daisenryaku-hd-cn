@@ -22,6 +22,8 @@ Ground ad_ground_name(unsigned name);                   /* of a terrain name ind
 
 void ad_ground_init(void);                              /* once the art file is loaded; 0 images missing = off */
 int  ad_ground_ready(void);
+int  ad_ground_low(void);                               /* "地图细节": 1 low (standard), a calmer ground and lighter units; 0 as painted */
+void ad_ground_detail(int low);
 int  ad_ground_update(const AdMapView *w);              /* 1 = the view's ground has to be drawn again */
 /* Units stand out from the map: a little less colour and light in the ground (-DAD_CALM_GROUND=0: as painted). A dark rim round the
  * units and more light on them were tried and are off (-DAD_UNIT_RIM=1). docs/notes/hd-art.md, "Units against the ground". */

@@ -26,7 +26,7 @@ NAMES = re.compile(r"\.(md|gen|smd|srm|state|bmp|log|toml|pdb|map|replay.*|sav|z
 ALLOWED = {"THIRD-PARTY-LICENSES.md"}
 MAIL = re.compile(rb"[A-Za-z0-9._%+-]{2,40}@[A-Za-z0-9-]{2,40}\.(?:com|org|net|de|cn|io)\b")
 NEEDED = [LAUNCHER, "ADRecomp.exe", "SDL2.dll", "translation.bps", "pack.bin", "art.bin", "music.bin", "settings.ini", "LICENSE.txt", "NOTICE.txt",
-          "使用说明.txt", "licenses/SDL2.txt", "licenses/ymfm.txt", "licenses/NotoSansSC-OFL.txt", "licenses/NunitoSans-OFL.txt",
+          "使用说明.txt", "全功能说明.txt", "licenses/SDL2.txt", "licenses/ymfm.txt", "licenses/NotoSansSC-OFL.txt", "licenses/NunitoSans-OFL.txt",
           "licenses/segagenesisrecomp-LICENSE.txt", "licenses/segagenesisrecomp-PERMISSIONS.txt", "licenses/THIRD-PARTY-LICENSES.md", "licenses/stb_vorbis.txt", "licenses/VSCO2-CE.txt", "licenses/MuseScore_General.txt"]
 
 
@@ -68,7 +68,9 @@ def audit(path, rom, words):
         if n or file[0x100:0x104] == b"SEGA":
             bad.append(f"{name}: ROM data ({n} samples)")
         low = file.lower()
-        bad += [f"{name}: contains {w!r}" for w, pattern in secret if pattern in low]
+        # 300 MB of pictures hold any four letters in some mixture of capitals about once by chance: there a short word counts as it is written
+        exact = {w.encode() for w, _ in secret if len(w) < 6} if name.endswith(".bin") else set()
+        bad += [f"{name}: contains {w!r}" for w, pattern in secret if pattern in low and not (w.encode() in exact and w.encode() not in file and pattern == w.lower().encode())]
         mails = {m.decode() for m in MAIL.findall(file)} if not name.endswith(".bin") else set()
         if mails:
             print(f"  addresses in {name}: {', '.join(sorted(mails))}")

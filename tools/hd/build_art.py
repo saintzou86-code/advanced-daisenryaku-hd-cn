@@ -478,12 +478,15 @@ if __name__ == "__main__":
     ap.add_argument("--preview", type=Path)
     ap.add_argument("--legacy", action="store_true", help="the first style: army colour over the whole unit (for build/legacy)")
     ap.add_argument("--text", action="store_true", help="replace only the lettering of --out")
+    ap.add_argument("--plain", action="store_true", help="without the last touch (worn.py), for tools that put more pictures in first")
     ap.add_argument("--sea", action="store_true", help="replace only the ships and the sea of --out")
     args = ap.parse_args()
     if args.sea:
         import try_style
         images.update(try_style.read(args.out))
         sea_art()
+        import worn
+        images.update({n: worn.scene(im) for n, im in images.items() if n.startswith("sea_")})
         write(args.out)
         sys.exit()
     if args.text:
@@ -499,6 +502,9 @@ if __name__ == "__main__":
         sea_art()
     intro_art()
     lettering()
+    if not args.legacy and not args.plain:
+        import worn
+        worn.apply(images)
     write(args.out)
     if args.preview:
         preview(args.preview)

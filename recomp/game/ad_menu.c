@@ -274,9 +274,11 @@ void ad_menu_say(int what)
     static const char *const say[] = {
         [AD_SAY_EMPTY] = "格纳库里没有部队", [AD_SAY_FULL] = "部队名额已满，不能出击",
         [AD_SAY_TOMORROW] = "今天格纳的部队，明天才能出击", [AD_SAY_OTHER_PLACE] = "格纳库里没有能从这里出击的部队",
+        [AD_SAY_MERGE] = "点左右两边或按左右键移动车辆，点下方数据栏或按确定完成",
         [AD_SAY_AUTO] = "全自动执行", [AD_SAY_AUTO_NOTHING] = "全自动菜单里没有打开任何项目",
     };
     toast(say[what]);
+    if (what == AD_SAY_MERGE) s_toast_left = 360;
 }
 void ad_menu_say_supplied(int units, unsigned cost)
 {
@@ -491,6 +493,8 @@ static const char *v_mobile(void) { return on_off(ad_extra_on(AD_EXTRA_MOBILE));
 static void        d_mobile(int d) { (void)d; ad_extra_set(AD_EXTRA_MOBILE, !ad_extra_on(AD_EXTRA_MOBILE)); }
 static const char *v_minimap(void) { return on_off(ad_minimap_on()); }
 static void        d_minimap(int d) { (void)d; ad_minimap_switch(!ad_minimap_on()); }
+static const char *v_detail(void) { return ad_ground_low() ? "低" : "高"; }
+static void        d_detail(int d) { (void)d; ad_ground_detail(!ad_ground_low()); }
 static const char *v_reward(void) { return on_off(ad_extra_on(AD_EXTRA_REWARD)); }
 static void        d_reward(int d) { (void)d; ad_extra_set(AD_EXTRA_REWARD, !ad_extra_on(AD_EXTRA_REWARD)); }
 static const char *v_airzoc(void) { return on_off(ad_extra_on(AD_EXTRA_AIRZOC)); }
@@ -498,6 +502,7 @@ static void        d_airzoc(int d) { (void)d; ad_extra_set(AD_EXTRA_AIRZOC, !ad_
 static const struct { const char *label; const char *(*value)(void); void (*step)(int); const Slider *bar; } s_feature[] = {
     { "高清画面", v_art, d_art, NULL },
     { "地图大小", v_zoom, d_zoom, NULL },
+    { "地图细节", v_detail, d_detail, NULL },
     { "小地图", v_minimap, d_minimap, NULL },
     { "鼠标操作", v_mouse, d_mouse, NULL },
     { "敌方回合速度", v_turn, NULL, &s_bar_turn },
@@ -521,7 +526,7 @@ static const struct { const char *label; const char *(*value)(void); void (*step
     { "飞机不阻挡地面部队", v_airzoc, d_airzoc, NULL },
 };
 #define FEATURES ((int)(sizeof s_feature / sizeof *s_feature))
-#define FEATURES_LEFT 12                        /* picture, speed, sound; the rules stand in the right column */
+#define FEATURES_LEFT 13                        /* picture, speed, sound; the rules stand in the right column */
 
 double ad_menu_speed(void)
 {
