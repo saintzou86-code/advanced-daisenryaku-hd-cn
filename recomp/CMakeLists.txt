@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 # The version of this fork (Advanced Daisenryaku HD CN), counted apart from upstream's.
-project(AdvancedDaisenryakuRecomp VERSION 0.9.1 LANGUAGES C CXX)
+project(AdvancedDaisenryakuRecomp VERSION 0.9.1.1 LANGUAGES C CXX)
 
 # Native port of Advanced Daisenryaku via segagenesisrecomp.
 # Template: RocketKnightAdventuresRecomp/CMakeLists.txt (without launcher UI, widescreen, release packaging).
@@ -113,9 +113,10 @@ if(WIN32)
     add_executable(ADLauncher WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.rc" "${AD_WIN_MANIFEST}")
     target_link_libraries(ADLauncher PRIVATE comdlg32 user32)
-    string(REPLACE "." "," _ad_commas "${PROJECT_VERSION}")
+    string(REPLACE "." "," _ad_commas "${PROJECT_VERSION}.0.0")
+    string(REGEX MATCH "^[0-9]+,[0-9]+,[0-9]+,[0-9]+" _ad_commas "${_ad_commas}")      # four numbers, whatever the version has
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../release/windows/launcher.rc" APPEND PROPERTY COMPILE_DEFINITIONS
-        "AD_VERSION=\"${PROJECT_VERSION}\"" "AD_VERSION_COMMAS=${_ad_commas},0")
+        "AD_VERSION=\"${PROJECT_VERSION}\"" "AD_VERSION_COMMAS=${_ad_commas}")
     if(MSVC)
         target_link_options(ADLauncher PRIVATE "/ENTRY:mainCRTStartup")
         target_compile_options(ADLauncher PRIVATE /utf-8 /W3)

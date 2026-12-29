@@ -15,6 +15,17 @@
 #include <windows.h>
 #define RP_PATH_MAX 1024
 /* rename() does not replace an existing file on Windows. */
+/* fopen for every path. A path from a dialog is UTF-8, one from the environment or the command line is in the process code page: UTF-8 with our
+ * manifest, but Windows before 1903 ignores that and has the system's (936 in China), where fopen does not find a UTF-8 path. */
+static FILE *open_file(const char *path, const char *mode)
+{
+    static WCHAR w[RP_PATH_MAX];
+    WCHAR m[4] = { 0 };
+    for (int i = 0; mode[i] && i < 3; i++) m[i] = (WCHAR)mode[i];
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w, RP_PATH_MAX);
+    if (!n) n = MultiByteToWideChar(CP_ACP, 0, path, -1, w, RP_PATH_MAX);
+    return n ? _wfopen(w, m) : NULL;
+}
 static int replace_file(const char *from, const char *to)
 {
     return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
@@ -23,6 +34,7 @@ static int replace_file(const char *from, const char *to)
 #include <limits.h>
 #define RP_PATH_MAX PATH_MAX
 static int replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
+#define open_file fopen
 #endif
 
 static uint32_t crc32_of(const uint8_t *p, size_t n)
@@ -41,7 +53,7 @@ static uint32_t crc32_of(const uint8_t *p, size_t n)
 
 static uint8_t *read_file(const char *path, size_t *len, size_t max)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path, "rb");
     if (!f) return NULL;
     uint8_t *buf = NULL;
     if (fseek(f, 0, SEEK_END) == 0) {
@@ -145,7 +157,7 @@ static int write_file(const char *path, const uint8_t *data, size_t len)
 {
     char tmp[RP_PATH_MAX];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "wb");
+    FILE *f = open_file(tmp, "wb");
     if (!f) return 0;
     int ok = fwrite(data, 1, len, f) == len;
     ok = fclose(f) == 0 && ok;

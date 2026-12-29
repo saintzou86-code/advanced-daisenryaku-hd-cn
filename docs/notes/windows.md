@@ -140,6 +140,8 @@ and returns its exit code. Values set in the environment win. Its messages are C
 Started from Explorer there is no console window, and the output of launcher and game goes to `run.log` in the data folder.
 No `ad-port.ini` is shipped: a new player has the defaults of the code.
 
+Windows before 1903 (LTSC 2019) ignores the code page in the manifest: until 0.9.1 the launcher could not open a ROM with Chinese letters in its
+path there. It opens files through `open_file` (`rompatch.h`) now, UTF-8 or the system's code page; `tools/test_old_windows.py`.
 Both executables carry `release/windows/utf8.manifest` (UTF-8 as the process code page, Windows 10 1903+), so paths with
 non-ASCII letters (a user name in `%APPDATA%`) work with `fopen`.
 

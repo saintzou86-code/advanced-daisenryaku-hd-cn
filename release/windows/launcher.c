@@ -68,13 +68,33 @@ static int pick_rom(char *out, size_t max)
     return GetOpenFileNameW(&ofn) && WideCharToMultiByte(CP_UTF8, 0, path, -1, out, (int)max, NULL, NULL) > 1;
 }
 
-/* What was picked and what is needed: size and CRC32 of both. */
+/* A path of this process's code page in the encoding of the texts here. */
+static const char *shown(const char *path)
+{
+    static char out[RP_PATH_MAX * 3];
+    WCHAR w[RP_PATH_MAX];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w, RP_PATH_MAX) && !MultiByteToWideChar(CP_ACP, 0, path, -1, w, RP_PATH_MAX)) return "?";
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)sizeof out, NULL, NULL) ? out : "?";
+}
+
+/* What was picked and what is needed: size and CRC32 of both. A file that cannot be opened may well be the right one. */
 static void wrong_rom(char *msg, size_t max, const char *path, const Bps *b)
 {
     size_t len = 0;
     uint8_t *rom = read_file(path, &len, 64u << 20);
-    char is[160] = "无法读取这个文件，或者文件过大。";
+    char is[160] = "选择的文件是空的，或者太大，不是这个游戏的 ROM。";
     if (rom) snprintf(is, sizeof is, "选择的文件：%u 字节，CRC32 %08X", (unsigned)len, (unsigned)crc32_of(rom, len));
+    else {
+        SetLastError(0);
+        FILE *f = open_file(path, "rb");
+        DWORD why = GetLastError();
+        if (f) fclose(f);
+        else {
+            snprintf(msg, max, "打不开这个文件（错误 %lu）：\n%.600s\n\n文件本身可能没有问题。请把它复制到路径简单的文件夹，例如 C:\\ROM，文件名改成 rom.md，再选一次。",
+                     (unsigned long)why, shown(path));
+            return;
+        }
+    }
     free(rom);
     snprintf(msg, max,
         "这不是所需的 ROM。\n\n"
@@ -151,7 +171,9 @@ static int import_save(const char *file, const char *data)
 
     time_t now = time(NULL);
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
-    snprintf(dir, sizeof dir, "%s\\导入前的存档-%s", data, stamp);
+    char kept[96] = "";                                 /* the folder's name in the process's code page, as `data` is */
+    if (!WideCharToMultiByte(CP_ACP, 0, L"导入前的存档", -1, kept, sizeof kept, NULL, NULL) || strchr(kept, '?')) snprintf(kept, sizeof kept, "saves-before-import");
+    snprintf(dir, sizeof dir, "%s\\%s-%s", data, kept, stamp);
     int ok = 1;
     if (exists(from)) {
         ok = mkdirs(dir);
@@ -169,7 +191,7 @@ static int import_save(const char *file, const char *data)
         return 0;
     }
     snprintf(msg, sizeof msg, "导入完成。游戏启动后，在标题菜单选“继续游戏”，或在地图里打开存档菜单读取。%s%s",
-        dir[0] ? "\n\n原来的存档备份在：\n" : "", dir);
+        dir[0] ? "\n\n原来的存档备份在：\n" : "", dir[0] ? shown(dir) : "");
     alert(msg, 0);
     return 1;
 }
@@ -258,14 +280,14 @@ int main(int argc, char **argv)
         if (env_rom && *env_rom) {
             done = patch_from(env_rom, patch, patch_len, rom);
             if (done != 1) {
-                char msg[1024];
+                char msg[2400];
                 wrong_rom(msg, sizeof msg, env_rom, &b);
                 alert(done < 0 ? "AD_ROM: the ROM could not be prepared" : msg, 0);
                 return 1;
             }
             snprintf(source, sizeof source, "%s", env_rom);
         } else {
-            FILE *f = fopen(source_note, "r");
+            FILE *f = open_file(source_note, "r");
             if (f) {
                 if (fgets(source, sizeof source, f)) source[strcspn(source, "\r\n")] = 0;
                 else source[0] = 0;
@@ -286,13 +308,13 @@ int main(int argc, char **argv)
                     alert("无法生成打好补丁的 ROM。请检查磁盘空间，以及数据文件夹能否写入。", 0);
                     return 1;
                 }
-                char msg[1200];
+                char msg[2400];
                 wrong_rom(msg, sizeof msg, source, &b);
                 strncat(msg, "\n\n点击“确定”（OK）重新选择。", sizeof msg - strlen(msg) - 1);
                 if (!alert(msg, 1)) return 0;
             }
         }
-        FILE *f = fopen(source_note, "w");
+        FILE *f = open_file(source_note, "w");
         if (f) { fprintf(f, "%s\n", source); fclose(f); }
         fprintf(stderr, "[launcher] ROM prepared: %s (CRC32 %08X)\n", rom, (unsigned)b.target_crc);
     }
