@@ -100,11 +100,12 @@ const Image *ad_sea_backdrop(int kind)
     if (kind == SEA_FAIR || !sky) return sky;
     if (made[kind].px) return &made[kind];
     if (!(im = ad_image(name[kind])) || sky->w != FIELD_W || sky->h != FIELD_H) return sky;
-    uint32_t *px = malloc(FIELD_W * FIELD_H * sizeof *px);
-    if (!px) return sky;
     /* packed: the first row, then three bytes a pixel down to the lower edge */
     const uint8_t *b = (const uint8_t *)im->px;
     int top = b[0] | b[1] << 8;
+    if (top >= FIELD_H || 4 + (size_t)(FIELD_W * (FIELD_H - top)) * 3 > (size_t)im->w * (size_t)im->h * 4) return sky;     /* a damaged file must not end the game */
+    uint32_t *px = malloc(FIELD_W * FIELD_H * sizeof *px);
+    if (!px) return sky;
     uint32_t what = kind == SEA_ICE ? 0xFB000000u : 0xFC000000u;
     memcpy(px, sky->px, (size_t)(FIELD_W * top) * sizeof *px);
     b += 4;

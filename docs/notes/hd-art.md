@@ -49,6 +49,9 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
   above in front, 5 in the last rank), one for each side (`u`, `l`: light from the upper left on both), four steps of the track. They
   are solids of our own, built after measures of the real shape, wearing the side paintings. Vehicles without a reference, trucks and
   towed guns keep the side view.
+- **Crews** (`crew.py`, `ad_crew.h`, `draw_crew` in `ad_hd.c`): three men at each of the 45 towed guns, as in the original. The men are the painted
+  infantry taken apart at the joints and laid anew, rifle out, round in; 7 uniforms, 4 poses, by the army that uses the gun, so captured guns
+  have the captor's men. The loader's round is gone for 80 V-ints after a shot; when the gun is hit its men fall. `AD_CREW=0` leaves them out.
 - **Worn** (`worn.py`, the last step of `build_art.py`; `--plain` leaves it out for tools that put more pictures in first): vehicles, guns and
   trains get dirt, chips and rust that stay in place through all poses, aircraft depth by size and haze, scenes 15 % less colour.
 - **"地图细节"** (`calm` in `ad_ground.c`, setting `map_detail`): low, the standard, works out calmer versions of the ground's pictures when they

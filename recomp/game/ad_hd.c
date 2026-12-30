@@ -17,6 +17,7 @@
  * Art file: build/hd/art.bin (tools/hd/build_art.py), AD_HD_ART=<file>, else art.bin next to the
  * HD pack. F10 switches the art; the choice is kept in ad-port.ini (hd_art = on|off).
  */
+#include "ad_crew.h"
 #include "ad_draw.h"
 #include "ad_extra.h"
 #include "ad_ground.h"
@@ -577,6 +578,7 @@ typedef struct {
     const Image *laid[OBJECTS];                 /* the raised barrel shown last, NULL = at rest */
     struct { int x, y; unsigned tile; } part[40];       /* whole units: their sprites at the start */
     int parts, age_all, up, hit;
+    int uniform, empty[OBJECTS];                /* of the men at its guns; V-ints until their next round is in hand */
     int first_x;                                /* a railway gun: where its object stood at first, HD; the camera moves it */
     float hit_x, hit_y;
     int ship, rest, shift;                      /* drawn by ad_sea.c; x of its first object at rest; HD pixels the camera has left it behind */
@@ -586,6 +588,7 @@ static Side s_side[2];                          /* 0 attacker ($FFD100), 1 defen
 #define BATTLE_HOLD 12
 static int  s_in_battle, s_away = BATTLE_HOLD + 1;    /* s_away: V-ints without the battle state */
 unsigned ad_battle_count(void);
+int ad_army_uniform(unsigned army);             /* ad_frame.c */
 static uint32_t s_back[FIELD_H][320 * Z4];
 static uint32_t s_front[FIELD_H - 660][320 * Z4];
 
@@ -925,6 +928,7 @@ static int battle_start(void)
         else if (!u) return 0;
         else {
             s_side[s].type = ad_gun_shown(s) ? ad_gun_shown(s) : (int)r16(u + 2);
+            s_side[s].uniform = ad_army_uniform(g_ram[u + 15] & 7u);
             s_side[s].art = has_art((unsigned)s_side[s].type) && (pose(s_side[s].type, 0, 0) || pose(s_side[s].type, 0, MARCH));
         }
         kind[s] = g_ram[rec[s] + 12];
@@ -1177,6 +1181,34 @@ static void draw_whole(const Canvas *c, int s)
     if (sd->hit) explosion(c, sd->hit_x, sd->hit_y + 24, 1.25f, (sd->hit / 5) > 5 ? 5 : sd->hit / 5, (unsigned)(s * 7 + 3), 1);
 }
 
+/* The men at a towed gun, those behind it or those before it; dead: V-ints since it was hit, they fall with it, 0 = alive. */
+#define RELOAD 80
+static void draw_crew(const Canvas *c, const Side *sd, int i, int rank, int x, int foot, int flip, float k, int back, int dead)
+{
+    static const Image *im[7][4][4];
+    const Image *gun = pose(sd->type, 0, 0);
+    static int off_ = -1;                       /* AD_CREW=0: for tests that compare the gun's picture */
+    int n = -1;
+    if (off_ < 0) { const char *e = getenv("AD_CREW"); off_ = e && !atoi(e); }
+    if (off_) return;
+    for (int j = 0; j < (int)(sizeof s_crew / sizeof *s_crew); j++) if (s_crew[j].gun == sd->type) n = j;
+    if (n < 0 || !gun) return;
+    for (int j = 0; j < 3; j++) {
+        const CrewMan *m = &s_crew[n].man[j];
+        if (m->back != back) continue;
+        int p = (m->pose & 1) && sd->empty[i] > 0 ? m->pose - 1 : m->pose, u = sd->uniform % 7;
+        if (!im[u][p][rank]) {
+            char name[24];
+            snprintf(name, sizeof name, "crew%d_%d_r%d", u, p, rank);
+            if (!(im[u][p][rank] = find(name))) return;
+        }
+        int off = (int)((float)(m->x - 500) * (float)gun->w / 1000 * k), mx = x + (flip ? -off : off), my = foot + (int)((float)m->down * k);
+        if (!dead) { stand(c, im[u][p][rank], mx, my, flip, 256, k, 0); continue; }
+        float a = (float)(dead > 16 ? 16 : dead) / 16 * .42f * ((i + j) & 1 ? -1 : 1);
+        if (dead < 42) blit_turned(c, im[u][p][rank], (float)mx, (float)my, flip, a, 1 - fabsf(a) * 1.38f, dead > 14 ? (unsigned)(256 - (dead - 14) * 9) : 256);
+    }
+}
+
 #define STEP 8
 static void draw_side(const Canvas *c, int s, int rank)
 {
@@ -1225,6 +1257,7 @@ static void draw_side(const Canvas *c, int s, int rank)
                 const Image *up = sd->laid[i];
                 const Image *own = sd->left && vehicle && !up ? left_pose(sd->type, rank, 0) : NULL;
                 if (frame < 3 && !air) stand(c, up ? up : own ? own : rest, x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
+                if (!air) { draw_crew(c, sd, i, rank, x, foot, flip, k, 1, t + 1); draw_crew(c, sd, i, rank, x, foot, flip, k, 0, t + 1); }
                 explosion(c, (float)x, (float)foot + (air ? 30 * k : 0), k, frame > 5 ? 5 : frame, seed, air);
             } else {
                 const Image *im = pose(sd->type, rank, rider ? 6 : MARCH);
@@ -1242,7 +1275,10 @@ static void draw_side(const Canvas *c, int s, int rank)
             const Image *up = sd->laid[i] = raised(sd->type, o);
             int step_ = moved && pose(sd->type, rank, 1) ? (int)(sd->travel[i] / 5) & 3 : 0;
             const Image *own = sd->left && !up ? left_pose(sd->type, rank, step_) : NULL;
+            if (sd->empty[i] > 0) sd->empty[i] -= s_ticks;
+            draw_crew(c, sd, i, rank, x, foot, flip, k, 1, 0);
             stand(c, up ? up : own ? own : pose(sd->type, rank, step_), x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
+            draw_crew(c, sd, i, rank, x, foot, flip, k, 0, 0);
         } else if (rider) {
             stand(c, pose(sd->type, rank, moved ? MARCH + ((int)(sd->travel[i] / cycle * GALLOP) + i * 5) % GALLOP : frame >= 3 ? 7 : 6), x, foot, flip, 256, k, vehicle);
         } else {
@@ -1507,7 +1543,7 @@ static void read_shots(void)
                 best = 0; from = 0;
             }
             if (best > 230) q->ox = q->oy = 0;
-            else if (from >= 0) s_fired[q->side][from]++;
+            else if (from >= 0) { s_fired[q->side][from]++; s_side[q->side].empty[from] = RELOAD; }
             const Image *im = pose(sd->type, q->rank, 0);
             q->size = is_whole((unsigned)sd->type) ? 1.1f : s_rank_size[q->rank];
             float big = what != S_SHELL ? 1 : g_ram[o + 7] == 0x2D ? 1.25f : im && !is_whole((unsigned)sd->type) && (float)im->w < 120 * q->size ? .75f : 1;

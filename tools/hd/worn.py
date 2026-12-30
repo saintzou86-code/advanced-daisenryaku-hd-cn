@@ -104,8 +104,24 @@ def scene(im):
     return Image.fromarray(a.round().clip(0, 255).astype("uint8"), "RGBA")
 
 
+def packed_sea(im):
+    """seas.packed: a row number in the first four bytes, then three bytes a pixel. Not a picture: only the colours may change."""
+    b = np.asarray(im.convert("RGBA"))[..., [2, 1, 0, 3]].tobytes()
+    top, w, h = int.from_bytes(b[:4], "little"), 1280, 728
+    n = (h - top) * w * 3
+    if not 0 < top < h or 4 + n > len(b):
+        raise ValueError(f"not a packed sea: first row {top}")
+    c = np.frombuffer(b, np.uint8, n, 4).reshape(-1, 3)[:, ::-1].astype(np.float32)
+    g = luma(c)
+    c = (g + (c - g) * COLOUR).round().clip(0, 255).astype("uint8")
+    a = np.frombuffer(b[:4] + c[:, ::-1].tobytes() + b[4 + n:], np.uint8).reshape(im.height, im.width, 4)
+    return Image.fromarray(a[..., [2, 1, 0, 3]].copy(), "RGBA")
+
+
 def one(job):
     kind, im, rank, seed, rest = job
+    if kind == "sea":
+        return packed_sea(im)
     if kind == "scene":
         return scene(im)
     a = np.asarray(im.convert("RGBA")).astype(np.float32)
@@ -133,8 +149,12 @@ def apply(images):
     names, jobs = [], []
     for name, im in images.items():
         m = re.fullmatch(r"([ul])(\d+)_r(\d)_(\d+)", name)
-        if name.startswith(("bg_", "fg_", "sea_")):
+        if name in ("sea_rough", "sea_ice", "sea_harbour"):
+            job = ("sea", im, 0, 0, 0)
+        elif name.startswith(("bg_", "fg_")):
             job = ("scene", im, 0, 0, 0)
+        elif name.startswith("crew"):
+            job = ("man", im, int(name[-1]), 0, 0)
         elif m and (kind := kind_of(int(m[2]))):
             unit, rank = int(m[2]), int(m[3])
             job = (kind, im, rank, unit * 7 + rank + (50 if m[1] == "l" else 0), images.get(f"{m[1]}{unit}_r{rank}_0", im).height)

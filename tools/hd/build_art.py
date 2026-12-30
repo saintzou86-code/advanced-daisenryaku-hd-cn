@@ -500,6 +500,8 @@ if __name__ == "__main__":
     if not args.legacy:
         style.apply(images, load)
         sea_art()
+    import crew
+    images.update(crew.pictures())
     intro_art()
     lettering()
     if not args.legacy and not args.plain:

@@ -5,6 +5,7 @@
 import argparse
 import ctypes
 import os
+import subprocess
 import tempfile
 import time
 from ctypes import wintypes
@@ -69,6 +70,28 @@ def start(exe, arguments, env, folder):
                           str(folder), ctypes.byref(info), ctypes.byref(proc))
     assert ok, ctypes.get_last_error()
     return proc
+
+
+def run(exe, *arguments, env, timeout=120):
+    """As a double click does it: no output handles, so the launcher writes run.log and gives the game no console. With its output caught
+    a terminal window would open, on the user's desktop whatever desktop is asked for, and take the focus. Needs AD_USER_DIR."""
+    log = Path(env["AD_USER_DIR"]) / "run.log"
+    log.unlink(missing_ok=True)
+    desktop = U.CreateDesktopW(NAME, None, None, 0, 0x10000000, None)
+    assert desktop, ctypes.get_last_error()
+    info, proc = Info(cb=ctypes.sizeof(Info), desktop=NAME, flags=0x100), Process()            # STARTF_USESTDHANDLES, and none given
+    block = ctypes.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in env.items()) + "\0\0")
+    ok = K.CreateProcessW(str(exe), ctypes.create_unicode_buffer(subprocess.list2cmdline([str(a) for a in (exe, *arguments)])), None, None, False,
+                          0x400, block, None, ctypes.byref(info), ctypes.byref(proc))
+    assert ok, ctypes.get_last_error()
+    try:
+        assert K.WaitForSingleObject(proc.process, timeout * 1000) == 0, "did not end"
+        code = wintypes.DWORD()
+        K.GetExitCodeProcess(proc.process, ctypes.byref(code))
+    finally:
+        K.TerminateProcess(proc.process, 1)
+        U.CloseDesktop(desktop)
+    return subprocess.CompletedProcess([exe, *arguments], code.value, log.read_bytes() if log.exists() else b"", b"")
 
 
 def main():

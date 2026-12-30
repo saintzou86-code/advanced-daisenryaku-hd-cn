@@ -56,7 +56,7 @@ def main():
         def drop(name, content, frames=30):
             file = folder / f"存档 {name}.srm"
             file.write_bytes(content)
-            return subprocess.run([exe, file, "--max-frames", str(frames)], env=env, capture_output=True, timeout=120)
+            return tl.run(exe, file, "--max-frames", frames, env=env)
         olds, before = set(), None
         for n, (name, content) in enumerate(good.items()):
             before = slot.read_bytes() if slot.exists() else None
@@ -77,9 +77,12 @@ def main():
             done = drop(name, content)
             assert b"[DONE]" not in done.stdout + done.stderr and slot.read_bytes() == own and set(user.glob("导入前的存档-*")) == olds, name
             print(f"import: {name}: refused, nothing changed ok")
-        done = subprocess.run([exe, slot, "--max-frames", "30"], env=env, capture_output=True, timeout=120)
+        done = tl.run(exe, slot, "--max-frames", 30, env=env)
         assert b"[DONE]" not in done.stdout + done.stderr and slot.read_bytes() == own
         print("import: the save in use: refused ok")
+        # the launcher refuses while any game runs (game_runs): its question would never come
+        if "ADRecomp.exe" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq ADRecomp.exe"], capture_output=True, text=True).stdout:
+            raise SystemExit("import: a game is running, the dialogs cannot be tested; close it and start again")
         # as the player sees it: the question, no, then yes
         desktop = tl.U.CreateDesktopW(tl.NAME, None, None, 0, 0x10000000, None)
         assert desktop and tl.U.SetThreadDesktop(desktop)

@@ -72,7 +72,7 @@ def shoot(kind, enemy, out, weather=0, season=0):
         with tempfile.TemporaryDirectory(prefix="ad-raise-") as folder:
             path = Path(folder) / "raise.input"
             path.write_text(script(kind, enemy, min(4, weapon.distance), weapon.slot, shift, weather, season), encoding="ascii")
-            with session(boot=[], env={"AD_START": "0"}, script=path) as g:
+            with session(boot=[], env={"AD_START": "0", "AD_CREW": "0"}, script=path) as g:
                 end = time.monotonic() + (120 if enemy else 60)
                 while g.proc.poll() is None and time.monotonic() < end:
                     time.sleep(.1)

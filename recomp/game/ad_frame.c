@@ -267,6 +267,12 @@ static int army_nation(unsigned army)
         if (!memcmp(name, &g_rom[ROM_ARMY_NAMES + (unsigned)i * 9u + 1u], 8)) return s_army_nation[i];
     return N_MINOR;
 }
+/* For the crews of the guns (ad_hd.c): 0 German, 1 British, 2 American, 3 Soviet, 4 French, 5 Italian, 6 others, as SHEETS of tools/hd/crew.py. */
+int ad_army_uniform(unsigned army)
+{
+    static const uint8_t of[N_COUNT] = { [N_MINOR] = 6, [N_GERMANY] = 0, [N_POLAND] = 6, [N_BRITAIN] = 1, [N_FRANCE] = 4, [N_USSR] = 3, [N_USA] = 2, [N_ITALY] = 5, [N_FINLAND] = 6 };
+    return of[army_nation(army)];
+}
 /* Army of the unit a battle record points to, or -1. */
 static int battle_army(unsigned rec)
 {
