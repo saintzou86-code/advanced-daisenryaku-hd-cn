@@ -52,6 +52,23 @@ pixels only; rules, AI and results stay the game's. **F10** (changeable, Esc men
 - **Crews** (`crew.py`, `ad_crew.h`, `draw_crew` in `ad_hd.c`): three men at each of the 45 towed guns, as in the original. The men are the painted
   infantry taken apart at the joints and laid anew, rifle out, round in; 7 uniforms, 4 poses, by the army that uses the gun, so captured guns
   have the captor's men. The loader's round is gone for 80 V-ints after a shot; when the gun is hit its men fall. `AD_CREW=0` leaves them out.
+- **Fire and smoke** (`blasts.py`, `ad_fx.c`): small fluid simulations (heat, fuel, soot, dust; light of a glowing black body in lit smoke), run once
+  (needs SciPy) and kept as sheets in `art/hd/fx`: tank, aircraft, earth thrown up, bomb, muzzle, a jet of burning oil. A frame shows the step
+  `s_step` of its simulation. Size and time follow the original's bursts (7 stages, 25 V-ints); the smoke stays a little longer and moves with the
+  camera. Flash, splinters and light on the ground are drawn. What is destroyed fades behind the fire; men sink down where they are.
+- **Bodies in flight** (`ordnance.py`, `ad_fx_body`): bombs by nation and weight, rockets, shells, torpedo, V-2 at the scale of the units (23.5 pixels a
+  metre in front). Shells are tracers; `recoil`: the game moves a firing unit by one pixel for one V-int, here it is thrown back for 20.
+- **Distant fights**: the game scrolls both planes by 7 pixels a V-int for two screens while the rounds fly (hscroll table, one entry for eight
+  lines). `rush_row` does it with the ground, laid down mirrored every other time and blurred by its speed; beyond the ground's edge a sixth of it.
+  Sprites that leave at the right come round at the left: `draw_hits` leaves out what is off the field. `tools/test_effects.py`.
+- **Effects follow weapon and unit** (`read_arm`, `ground_burst` in `ad_hd.c`; `ad_weapons.h`): during a battle `$CD82` / `$CD8E` point to the
+  attacker's and the defender's weapon in the table `$030D96`; its first byte is the number of its name, from which the bore or the bomb's
+  weight follows, byte 1 its class. Flash, kick, size of the shell, bursts and misses grow with them; bullets and cannon kick up spurts
+  (`ad_fx_strikes`), aircraft strafe in two lines a machine (`ad_fx_run`); a gun has no fuel, a truck has; men are only thrown down by bullets.
+- **Flame-throwers**: the game's flames cross from row to row, so each tank gets a jet of its own (`start_jets`), an arc after photographs of the
+  Flammpanzer III; the first tank of a row reaches over to the last enemy, the last tank burns the nearest.
+- **Ground of a distant fight** (`s_split`): 1 a gun on the shore at a ship, water all the way; 2 the shooter's ground at first, the target's from
+  half way (`s_home`, `s_back` between them, `s_beyond`). A flak tower or a train as target comes into sight late: `read_whole` knows it by its tiles.
 - **Worn** (`worn.py`, the last step of `build_art.py`; `--plain` leaves it out for tools that put more pictures in first): vehicles, guns and
   trains get dirt, chips and rust that stay in place through all poses, aircraft depth by size and haze, scenes 15 % less colour.
 - **"地图细节"** (`calm` in `ad_ground.c`, setting `map_detail`): low, the standard, works out calmer versions of the ground's pictures when they

@@ -19,6 +19,8 @@
  */
 #include "ad_crew.h"
 #include "ad_draw.h"
+#include "ad_fx.h"
+#include "ad_weapons.h"
 #include "ad_extra.h"
 #include "ad_ground.h"
 #include "ad_minimap.h"
@@ -580,17 +582,24 @@ typedef struct {
     int parts, age_all, up, hit;
     int uniform, empty[OBJECTS];                /* of the men at its guns; V-ints until their next round is in hand */
     int first_x;                                /* a railway gun: where its object stood at first, HD; the camera moves it */
-    float hit_x, hit_y;
+    float hit_x, hit_y, lit_x, lit_y;           /* of a whole unit: the burst seen now, the one that has been lit */
+    int kick[OBJECTS];                          /* V-ints since its gun has fired, + 1; 0 = at rest */
+    float kick_by[OBJECTS];
     int ship, rest, shift;                      /* drawn by ad_sea.c; x of its first object at rest; HD pixels the camera has left it behind */
 } Side;
 static int  s_ticks;                            /* V-ints since the last HD frame */
 static Side s_side[2];                          /* 0 attacker ($FFD100), 1 defender ($FFD380) */
 #define BATTLE_HOLD 12
+static int  s_battles;                          /* so that no two look alike */
+static int  s_split;                            /* the two sides stand on different grounds; s_beyond is the left one's alone, s_home the right one's. In a distant
+                                                 * fight 1: a gun on the shore at a ship, water all the way; 2: the ground changes half way */
+static int  s_cam, s_edge;                      /* a distant fight: how far the camera has flown, HD pixels; where the ground begins */
 static int  s_in_battle, s_away = BATTLE_HOLD + 1;    /* s_away: V-ints without the battle state */
 unsigned ad_battle_count(void);
 int ad_army_uniform(unsigned army);             /* ad_frame.c */
 static uint32_t s_back[FIELD_H][320 * Z4];
-static uint32_t s_front[FIELD_H - 660][320 * Z4];
+static uint32_t s_front[FIELD_H - 660][320 * Z4], s_beyond[FIELD_H][320 * Z4], s_front_over[FIELD_H - 660][320 * Z4];
+static uint32_t s_home[FIELD_H][320 * Z4], s_front_home[FIELD_H - 660][320 * Z4];
 
 /* name: terrain name index. A ground may come in several versions (bg_plain, bg_plain_1 ..): the place picks one, so
  * that neighbouring battles differ and the same place always looks the same. */
@@ -824,6 +833,60 @@ typedef struct { int what, age, side, rank, n, fresh; float x, y, vx, vy, ox, oy
 typedef struct { int what, age; float x, y, f, vx, vy, size; } Blast;
 static Shot s_shot[SHOTS];
 static Blast s_blast[64];
+/* The weapon each side fights with: every flash, burst and kick follows from it and from the unit. The game keeps pointers to both in its table. */
+enum { A_NONE, A_BULLET, A_CANNON, A_GUN, A_HOWITZER, A_BOMB, A_ROCKET, A_FAUST, A_TORPEDO, A_DEPTH, A_FLAME, A_BOTTLE };
+static struct { int kind; float size; } s_arm[2];          /* size: millimetres, of bombs kilograms */
+static void read_arm(int s)
+{
+    uint32_t p = r32(s ? 0xCD8E : 0xCD82) & 0xFFFFFFu;
+    s_arm[s].kind = A_NONE; s_arm[s].size = 75;
+    if (p < 0x30D96u || p > 0x34000u || (p - 0x30D96u) % 14) return;
+    unsigned name = g_rom[p], class_ = g_rom[p + 1] + 0x19u;
+    float size = name < sizeof s_weapon_size / sizeof *s_weapon_size ? s_weapon_size[name] : 0;
+    if (size > 0) s_arm[s].size = size;
+    switch (class_) {
+    case 0x27: case 0x28: case 0x29: case 0x2A: case 0x2B: s_arm[s].kind = size >= 50 ? A_GUN : size >= 15 ? A_CANNON : A_BULLET; break;
+    case 0x2C: case 0x32: s_arm[s].kind = A_GUN; break;
+    case 0x2D: case 0x2E: case 0x2F: case 0x31: s_arm[s].kind = A_HOWITZER; break;
+    case 0x21: case 0x22: case 0x39: case 0x3A: s_arm[s].kind = A_BOMB; break;
+    case 0x30: s_arm[s].kind = A_FAUST; break;
+    case 0x33: case 0x34: case 0x35: s_arm[s].kind = A_TORPEDO; break;
+    case 0x36: s_arm[s].kind = A_DEPTH; break;
+    case 0x37: s_arm[s].kind = A_FLAME; break;
+    case 0x38: s_arm[s].kind = A_BOTTLE; break;
+    default: s_arm[s].kind = A_ROCKET;
+    }
+}
+static float arm_grows(int s, float of, float by) { return powf(s_arm[s].size / of, by); }
+/* A round that strikes the ground, or men. */
+static void ground_burst(int by, float x, float y, float k, int rank, unsigned seed)
+{
+    int flip = (int)(seed & 1u);
+    switch (s_arm[by].kind) {
+    case A_BULLET: ad_fx_strikes(x, y, k, s_side[by].left ? 1.0f : -1.0f, rank, seed); break;
+    case A_CANNON: ad_fx_strikes(x, y, k * 1.25f * arm_grows(by, 20, .35f), s_side[by].left ? 1.0f : -1.0f, rank, seed); break;
+    case A_FLAME: break;                        /* the jet itself burns there */
+    case A_BOTTLE: ad_fx_add(FX_TANK, x, y, .40f * k, flip, 0, rank, seed); break;
+    case A_FAUST: ad_fx_add(FX_EARTH, x, y, .62f * k, flip, 0, rank, seed); break;
+    case A_BOMB: ad_fx_add(FX_BOMB, x, y, .74f * k * arm_grows(by, 250, .36f), flip, 0, rank, seed); break;
+    case A_ROCKET: ad_fx_add(FX_BOMB, x, y, .52f * k * arm_grows(by, 132, .5f), flip, 0, rank, seed); break;
+    case A_HOWITZER:
+        if (s_arm[by].size >= 200) ad_fx_add(FX_BOMB, x, y, .95f * k * arm_grows(by, 250, .4f), flip, 0, rank, seed);
+        else ad_fx_add(FX_EARTH, x, y, 1.05f * k * arm_grows(by, 105, .6f), flip, 0, rank, seed);
+        break;
+    default:
+        if (s_arm[by].size >= 200) ad_fx_add(FX_BOMB, x, y, .85f * k * arm_grows(by, 250, .4f), flip, 0, rank, seed);
+        else ad_fx_add(FX_EARTH, x, y, .68f * k * arm_grows(by, 75, .6f), flip, 0, rank, seed);
+    }
+}
+/* A jet of burning oil. The game's flame is at the target in a dozen V-ints and gone in as many more; here it grows, stays and dies away. */
+typedef struct { int on, age, rank, back; float x, y, x1, y1, size, len; } Jet;       /* back: it passes behind the tanks of its own row */
+#define JET_SPEED 30.0f                         /* pixels a V-int in the front rank */
+#define JET_STAYS 36
+#define JET_ENDS 22
+static Jet s_jet[24];
+static int s_jets[2], s_runs[2];                /* this side's have begun */
+static void start_runs(int s);
 static int s_fired[2][OBJECTS];                 /* shots a unit has fired in this battle */
 
 #define POSES 24                                /* 8.. = the march (tools/hd/figures.py) */
@@ -960,11 +1023,31 @@ static int battle_start(void)
     s_sea_haze = 0;
     int coast = sea_start((unsigned)l, (unsigned)r, &bl, &br);
     Field f = { bl, br, find("fg_forest"), (unsigned)l, (unsigned)r, g_ram[RAM_SEASON] < 6 ? g_ram[RAM_SEASON] : 0, ground_edge(bl), ground_edge(br), coast };
+    s_split = coast == 1 ? 1 : coast || l != r || bl != br ? 2 : 0;
+    if (s_split == 2) {
+        Field all = f;
+        all.l = br; all.nl = all.nr; all.el = all.er; all.coast = 0;
+        ad_parallel(FIELD_H, dress_row, &all);
+        memcpy(s_home, s_back, sizeof s_home);
+        memcpy(s_front_home, s_front, sizeof s_front_home);
+    }
+    if (s_split) {
+        Field all = f;
+        all.r = bl; all.nr = all.nl; all.er = all.el; all.coast = 0;
+        ad_parallel(FIELD_H, dress_row, &all);
+        memcpy(s_beyond, s_back, sizeof s_beyond);
+        memcpy(s_front_over, s_front, sizeof s_front_over);
+    }
     ad_parallel(FIELD_H, dress_row, &f);
     s_left_over = 0;
     memset(s_shot, 0, sizeof s_shot);
     memset(s_blast, 0, sizeof s_blast);
     memset(s_fired, 0, sizeof s_fired);
+    memset(s_jet, 0, sizeof s_jet);
+    s_jets[0] = s_jets[1] = s_runs[0] = s_runs[1] = 0;
+    read_arm(0); read_arm(1);
+    ad_fx_start(s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
+    s_cam = 0; s_edge = s_wet[0] || s_wet[1] ? 334 : ground_edge(bl) > ground_edge(br) ? ground_edge(bl) : ground_edge(br); s_battles++;
     fprintf(stderr, "[ADS] HD battle: unit %d (%s) on %d, unit %d (%s) on %d\n", s_side[0].type,
             s_side[0].art ? "art" : "original", kind[0], s_side[1].type, s_side[1].art ? "art" : "original", kind[1]);
     return 1;
@@ -1017,7 +1100,8 @@ static void read_whole(Side *sd, int s)
         if (b->unit != -1 || (b->x + b->w / 2 < 160) != sd->left || b->x <= -40 || b->y >= 184) continue;
         int small = b->w * b->h <= 128;         /* masts and the like; later small ones are shots */
         int own = 0;
-        for (int i = 0; i < sd->parts && !own; i++) own = sd->part[i].tile == b->tile || (sd->part[i].x == b->x && sd->part[i].y == b->y);
+        if (g_ram[0xCDC5] == 1 && sd->left) own = b->tile >= UNIT_TILES && !is_shot(b);        /* the target comes into sight late: not learnt, known by where its tiles lie */
+        else for (int i = 0; i < sd->parts && !own; i++) own = sd->part[i].tile == b->tile || (sd->part[i].x == b->x && sd->part[i].y == b->y);
         if (!own && learn && sd->parts < 40) {
             sd->part[sd->parts].x = b->x; sd->part[sd->parts].y = b->y; sd->part[sd->parts++].tile = b->tile;
             own = 1;
@@ -1118,26 +1202,6 @@ static void puff(const Canvas *c, float x, float y, float r, uint32_t col, unsig
             if (k > 0) blend(c, (int)x + i, (int)y + j, light(col, 200 + (unsigned)(n * 90) - (j > 0 ? 24 : 0), 200 + (unsigned)(n * 90) - (j > 0 ? 24 : 0), 200 + (unsigned)(n * 90) - (j > 0 ? 24 : 0)), (unsigned)((float)a * (k > 1 ? 1 : k)));
         }
 }
-/* Six stages, as many as the game's own explosion has. */
-static void explosion(const Canvas *c, float x, float y, float s, int stage, unsigned seed, int air)
-{
-    static const float grow[6] = { .55f, .85f, 1.05f, 1.2f, 1.32f, 1.42f };
-    float r = 44 * s * grow[stage];
-    y -= 22 * s;
-    for (int i = 0; i < 4; i++) {
-        float a = rnd(i, (int)seed, 70) * 6.28f, d = r * .42f;
-        puff(c, x + cosf(a) * d, y + sinf(a) * d * .6f - (float)stage * 5 * s, r * .72f, 0x4A443Eu, stage < 2 ? 120 : (unsigned)(210 - stage * 26), seed + (unsigned)i);
-    }
-    if (stage < 4) {
-        static const uint32_t fire[3] = { 0xD8490Eu, 0xFF9A1Cu, 0xFFF2B0u };
-        for (int i = 0; i < 3; i++) puff(c, x, y, r * (.86f - .25f * (float)i) * (1 - (float)stage * .16f), fire[i], (unsigned)(250 - stage * 44), seed + 9u + (unsigned)i);
-    }
-    for (int i = 0; i < 16; i++) {                  /* clods of earth */
-        float a = 3.14f + rnd(i, (int)seed, 71) * 3.14f, d = r * (.5f + rnd(i, (int)seed, 72) * .9f);
-        if (air) d *= .7f;                      /* pieces of the aircraft instead */
-        ellipse(c, x + cosf(a) * d, y + sinf(a) * d * .9f + (float)(stage * stage) * 1.6f * s, 1.4f + 2 * s, 1.2f + 1.6f * s, air ? 0x3A3C40u : 0x2B2118u, 220);
-    }
-}
 static void blit_turned(const Canvas *c, const Image *im, float px, float py, int flip, float angle, float flat, unsigned alpha)
 {
     /* pivot = middle of the lower edge */
@@ -1162,6 +1226,18 @@ static void stand(const Canvas *c, const Image *im, int x, int foot, int flip, u
 }
 
 /* Foot line of a whole unit, HD: the near track, the tower's base. */
+/* A gun throws its carriage back: at once, and it comes home slowly. The game moves the unit by one pixel for one V-int, which nobody sees. */
+#define KICK 20
+static int recoil(Side *sd, int i)
+{
+    static int off = -1;                        /* AD_RECOIL=0: for tests that look for the unit in its place */
+    if (off < 0) { const char *e = getenv("AD_RECOIL"); off = e && !atoi(e); }
+    if (off) return 0;
+    if (!sd->kick[i]) return 0;
+    float t = (float)(sd->kick[i] - 1), a = t < 2 ? (t + 1) / 3 : 1 - (t - 2) / (KICK - 2);
+    if ((sd->kick[i] += s_ticks) > KICK) sd->kick[i] = 0;
+    return (int)lrintf((sd->left ? -1.0f : 1.0f) * sd->kick_by[i] * (t < 2 ? a : a * a));
+}
 static void draw_whole(const Canvas *c, int s)
 {
     Side *sd = &s_side[s];
@@ -1176,9 +1252,14 @@ static void draw_whole(const Canvas *c, int s)
     int foot, x;
     whole_place(sd, o, im, &x, &foot);
     if (!sd->up) return;
+    if (g_ram[0xCDC5] == 1 && sd->left) x += s_cam - 2560;              /* two screens away until the camera is there */
     const Image *up = laid_whole(sd->type, o);
-    stand(c, up ? up : im, x, foot, sd->left, 256, 1, up ? im->h : 1);
-    if (sd->hit) explosion(c, sd->hit_x, sd->hit_y + 24, 1.25f, (sd->hit / 5) > 5 ? 5 : sd->hit / 5, (unsigned)(s * 7 + 3), 1);
+    stand(c, up ? up : im, x + recoil(sd, 0), foot, sd->left, 256, 1, up ? im->h : 1);
+    if (sd->hit && (sd->hit == 1 || fabsf(sd->hit_x - sd->lit_x) + fabsf(sd->hit_y - sd->lit_y) > 56)) {
+        int arm = s_arm[!s].kind;
+        ad_fx_add(FX_AIR, sd->hit_x + (sd->type != 625 ? 0 : sd->left ? -58 : 58), sd->hit_y, arm == A_BULLET ? .25f : arm == A_CANNON ? .4f : arm == A_BOMB ? 1.1f * arm_grows(!s, 250, .36f) : .85f * arm_grows(!s, 88, .4f), sd->hit & 1, 0, 1, (unsigned)(s * 7 + (int)sd->hit_x));
+        sd->lit_x = sd->hit_x; sd->lit_y = sd->hit_y;
+    }
 }
 
 /* The men at a towed gun, those behind it or those before it; dead: V-ints since it was hit, they fall with it, 0 = alive. */
@@ -1256,14 +1337,33 @@ static void draw_side(const Canvas *c, int s, int rank)
             if (blown && vehicle) {
                 const Image *up = sd->laid[i];
                 const Image *own = sd->left && vehicle && !up ? left_pose(sd->type, rank, 0) : NULL;
-                if (frame < 3 && !air) stand(c, up ? up : own ? own : rest, x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
+                if (!t) {                       /* the fire is as large as what burns, and as what set it on fire */
+                    int by = !s, arm = s_arm[by].kind, gun = what == U_GUN || what == U_FIXED;
+                    unsigned n = seed * 7u + (unsigned)s_battles;
+                    float big = rest ? (float)rest->w / k / (air ? 210 : 155) : 1, hard = arm == A_BULLET ? .74f : arm == A_CANNON ? .84f : arm == A_BOMB || s_arm[by].size >= 150 ? 1.15f : 1;
+                    big = big < .72f ? .72f : big > 1.25f ? 1.25f : big;
+                    if (air) ad_fx_add(FX_AIR, (float)x, (float)foot - 22 * k, .92f * k * big * hard, i & 1, 0, rank, n);
+                    else if (gun) {             /* nothing in it burns but its rounds */
+                        if (arm == A_BULLET || arm == A_CANNON || arm == A_FLAME || arm == A_BOTTLE) ad_fx_add(FX_EARTH, (float)x, (float)foot, .6f * k, i & 1, 0, rank, n);
+                        else ground_burst(by, (float)x, (float)foot, k * (what == U_FIXED ? 1.4f : 1.15f), rank, n);
+                        ad_fx_add(FX_TANK, (float)x, (float)foot, .46f * k * hard, i & 1, 0, rank, n + 1);
+                    } else ad_fx_add(FX_TANK, (float)x, (float)foot, k * big * hard, i & 1, 0, rank, n);
+                }
+                unsigned left_ = air ? t < 3 ? 256 : t < 9 ? (unsigned)(256 - (t - 2) * 42) : 0 : t < 6 ? 256 : (unsigned)(256 - (t - 5) * 24);
+                if (t < 16 && air && rest) blit(c, rest, x - rest->w / 2, foot - (int)(26 * k) - rest->h / 2 + t / 2, flip, left_, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
+                else if (t < 16 && !air) stand(c, up ? up : own ? own : rest, x, foot, own ? 0 : flip, left_, k, up && rest ? rest->h : vehicle);
                 if (!air) { draw_crew(c, sd, i, rank, x, foot, flip, k, 1, t + 1); draw_crew(c, sd, i, rank, x, foot, flip, k, 0, t + 1); }
-                explosion(c, (float)x, (float)foot + (air ? 30 * k : 0), k, frame > 5 ? 5 : frame, seed, air);
             } else {
-                const Image *im = pose(sd->type, rank, rider ? 6 : MARCH);
+                if (!t && s_arm[!s].kind != A_BULLET && s_arm[!s].kind != A_CANNON) ground_burst(!s, (float)x, (float)foot, .9f * k, rank, seed * 5u + (unsigned)s_battles);
+                /* where they are: the man who stands sinks down, the one who lies stays there */
                 float a = (float)(t > 16 ? 16 : t) / 16;
-                if (im) blit_turned(c, im, (float)x, (float)foot, flip, flip ? -a * .42f : a * .42f, 1 - a * .58f, t > 14 ? (unsigned)(t > 40 ? 0 : 256 - (t - 14) * 9) : 256);
-                if (t < 40) puff(c, (float)x, (float)foot - 6 * k, (18 + (float)t * .7f) * k, 0xA08C68u, (unsigned)(150 - t * 3), seed);
+                unsigned al = t > 22 ? (unsigned)(t > 50 ? 0 : 256 - (t - 22) * 9) : 256;
+                int f = sd->left ? 1 : -1, marched = !rider && sd->age[i] < STEP;
+                const Image *im = pose(sd->type, rank, rider ? 6 : marched ? MARCH : 4), *lies = rider ? NULL : pose(sd->type, rank, marched ? MARCH + 1 : 5);
+                if (im) blit_turned(c, im, (float)x - (rider ? 0 : (float)f * 20 * k), (float)foot, flip, flip ? -a * .42f : a * .42f, 1 - a * .62f, al);
+                if (lies && marched) blit_turned(c, lies, (float)x + (float)f * 22 * k, (float)foot + 2, flip, flip ? a * .38f : -a * .38f, 1 - a * .62f, al);
+                else if (lies && al) stand(c, lies, x + (int)((float)f * 30 * k), foot, flip, al, k, vehicle);
+                if (t < 22) puff(c, (float)x, (float)foot - 3 * k, (12 + (float)t * .6f) * k, 0x9A8A68u, (unsigned)(90 - t * 4), seed);
             }
             continue;
         }
@@ -1276,6 +1376,7 @@ static void draw_side(const Canvas *c, int s, int rank)
             int step_ = moved && pose(sd->type, rank, 1) ? (int)(sd->travel[i] / 5) & 3 : 0;
             const Image *own = sd->left && !up ? left_pose(sd->type, rank, step_) : NULL;
             if (sd->empty[i] > 0) sd->empty[i] -= s_ticks;
+            x += recoil(sd, i);
             draw_crew(c, sd, i, rank, x, foot, flip, k, 1, 0);
             stand(c, up ? up : own ? own : pose(sd->type, rank, step_), x, foot, own ? 0 : flip, 256, k, up && rest ? rest->h : vehicle);
             draw_crew(c, sd, i, rank, x, foot, flip, k, 0, 0);
@@ -1304,6 +1405,7 @@ static int is_foam(const GVDP *v, const BSprite *b)
     return n && sum[2] * 10 >= sum[0] * 8 && sum[0] >= n * 3;
 }
 
+static const float s_rank_size[4] = { 1, .82f, .62f, .5f };
 /* Hits in the air and shells on the ground: the game's burst is a sprite that stays for some frames; its age gives the stage. */
 static void draw_hits(const Canvas *c)
 {
@@ -1313,30 +1415,33 @@ static void draw_hits(const Canvas *c)
     for (int k = 0; k < s_bsprs; k++) {
         const BSprite *b = &s_bspr[k];
         if (b->unit != HIT) continue;
+        if (b->x + b->w / 2 < -8 || b->x + b->w / 2 > 328) continue;      /* guns that the camera leaves behind come round at the other side */
         int ground = !flying || (flying == 1 && b->y + b->h > 84);         /* below the horizon: bombs, not flak */
-        if (ground && ship_at(b->x + b->w / 2 >= 160)) continue;           /* sea_hits */
+        if (ground && s_cam < 1280 && ship_at(b->x + b->w / 2 >= 160)) continue;           /* sea_hits; the camera may have left the ship */
+        if (!flying && b->y + b->h < 76) continue;                         /* objects not in use wait at the upper edge and burst there */
         float x = ((float)b->x + (float)b->w * .5f) * Z4, y = ((float)b->y + (float)b->h * (ground ? 1 : .5f)) * Z4;
         int at = -1, free_ = 0;
         for (int i = 0; i < 16; i++) {
             if (hit[i].idle <= 2 && fabsf(hit[i].x - x) + fabsf(hit[i].y - y) < 90) { at = i; break; }
             if (hit[i].idle > hit[free_].idle) free_ = i;
         }
+        int fresh = at < 0;
         if (at < 0) { at = free_; hit[at].age = 0; }
         else if (hit[at].idle == 0) continue;               /* second sprite of the same burst */
         hit[at].x = x; hit[at].y = y; hit[at].idle = 0; hit[at].age++;
-        if (ground && b->tile < 0x50u && b->pal == 2) {     /* a miss: earth and smoke thrown up, no fire */
-            float t = (float)hit[at].age / 26, up = (float)b->h * Z4;
-            if (t > 1) t = 1;
-            for (int i = 0; i < 6; i++) {
-                float h = (float)i / 5;
-                puff(c, x + (rnd(i, at, 101) - .5f) * 26 * (.4f + h), y - up * h * (.55f + .5f * t), (9 + 12 * h) * (.8f + .5f * t), i < 2 ? 0x8A7658u : 0xCFC8B8u, (unsigned)(215 * (1 - t * .75f)), (unsigned)(at * 7 + i));
-            }
-        } else if (ground) explosion(c, x, y, .4f + .024f * (float)(b->w > b->h ? b->w : b->h), hit[at].age / 5 > 5 ? 5 : hit[at].age / 5, (unsigned)at * 5u + 2u, 0);
-        else explosion(c, x, y + 14, .62f, hit[at].age / 5 > 5 ? 5 : hit[at].age / 5, (unsigned)at * 5u + 2u, 1);
+        if (!fresh) continue;
+        unsigned seed = (unsigned)((int)x * 3 + at + s_battles);
+        int by = flying == 1 ? (ground ? unit_kind((unsigned)s_side[0].type) != U_AIR : unit_kind((unsigned)s_side[0].type) == U_AIR) : !side_of(x >= 640);        /* whose shot it is */
+        if (!ground) {                          /* flak bursts by its bore; of bullets nothing is seen but a spark */
+            int light_ = s_arm[by].kind == A_BULLET || s_arm[by].kind == A_CANNON;
+            ad_fx_add(FX_AIR, x, y, light_ ? .16f : .5f * arm_grows(by, 88, .5f), at & 1, 0, 0, seed);
+            continue;
+        }
+        int rank = y > 646 ? 0 : y > 531 ? 1 : y > 446 ? 2 : 3;
+        ground_burst(by, x, y, s_rank_size[rank], rank, seed);
     }
 }
 
-static const float s_rank_size[4] = { 1, .82f, .62f, .5f };
 /* The mouth of a raised barrel in its picture, which faces left: the foremost columns that the resting picture leaves empty. */
 static int mouth(const Image *im, const Image *rest, float *x, float *y)
 {
@@ -1391,13 +1496,13 @@ static void fire(int what, float x, float y, float f, float vx, float vy, float 
 }
 
 /* Calibre of a ship's guns against 120 mm. */
-static float calibre(int type) { return type == 674 ? 3.2f : type == 675 ? 2.4f : type == 673 ? 1.8f : type == 672 ? 1.25f : 1; }
+static float calibre(int s) { return s_arm[s].kind == A_GUN || s_arm[s].kind == A_HOWITZER ? s_arm[s].size / 120 : 1; }
 static int distant(void) { return g_ram[0xCDC5] == 1; }
 
 /* The place on a ship a shot comes from; every round has a barrel of its own. */
 static SeaPoint ship_gun(int s, int what)
 {
-    int right = !s_side[s].left, list = what == S_SHELL ? SEA_MAIN : what == S_TORPEDO || what == S_ROCKET || what == S_BOMB ? SEA_TUBES : SEA_LIGHT;
+    int right = !s_side[s].left, list = what == S_SHELL ? calibre(s) < 1.2f && s_side[s].type >= 672 && s_side[s].type <= 676 ? SEA_SECOND : SEA_MAIN : what == S_TORPEDO || what == S_ROCKET || what == S_BOMB ? SEA_TUBES : SEA_LIGHT;
     if (!ad_sea_points(right, list)) list = ad_sea_points(right, SEA_SECOND) ? SEA_SECOND : ad_sea_points(right, SEA_LIGHT) ? SEA_LIGHT : SEA_HITS;
     return ad_sea_point(right, list, s_fired[s][list]++);
 }
@@ -1466,10 +1571,18 @@ static void sea_hits(void)
         s_slot[i] = now;
         if (now == was || (!now && was != 3) || now == 3) continue;
         float x = fixed(o + 0x10) - 128, y = fixed(o + 0x14) - 128;
-        int s = i < DEFENDERS_SHOTS, right = !s_side[s].left, from = s_side[!s].type;
+        int s = i < DEFENDERS_SHOTS, right = !s_side[s].left;
         if (!s_side[s].ship || y < 40) continue;
-        int place = 0, air = unit_kind((unsigned)from) == U_AIR;
-        float best = 1e9f, power = unit_kind((unsigned)from) == U_SHIP ? calibre(from) : air ? 1.8f : 1;
+        int place = 0;
+        float best = 1e9f, power = 1;
+        switch (s_arm[!s].kind) {
+        case A_BULLET: power = .06f; break;
+        case A_CANNON: power = .16f; break;
+        case A_BOMB: power = 1.9f * arm_grows(!s, 250, .8f); break;
+        case A_ROCKET: case A_FAUST: power = .9f; break;
+        case A_TORPEDO: case A_DEPTH: power = 1.6f; break;
+        default: power = s_arm[!s].size / 120;
+        }
         for (int n = 0; n < OBJECTS; n++) {
             unsigned b = object_base(s) + (unsigned)n * 0x40u;
             if (!in_use(s, b)) continue;
@@ -1500,6 +1613,7 @@ static void read_shots(void)
         fprintf(stderr, "[ADS] HD battle: original sprite of an unknown shot, kind %02X\n", k);
     }
     float pan = 0;                              /* the camera follows shots in a curve: what stays behind moves off */
+    int start = 0;
     for (int i = 0; i < 64; i++) if (s_blast[i].what && (s_blast[i].age += s_ticks) > 64) s_blast[i].what = S_NONE;
     for (unsigned i = 0; i < SHOTS; i++) {
         unsigned o = RAM_SHOTS + i * 0x40u;
@@ -1513,6 +1627,10 @@ static void read_shots(void)
             q->vx = fixed(o + 0x18) * Z4; q->vy = fixed(o + 0x1C) * Z4;
             q->side = s_side[0].left == (q->vx > 0) ? 0 : 1;            /* it flies away from its own side */
             if (s_side[0].ship || s_side[1].ship) q->side = i >= DEFENDERS_SHOTS;
+            if ((what == S_BULLET || what == S_CANNON) && !s_runs[q->side] && unit_kind((unsigned)s_side[q->side].type) == U_AIR && unit_kind((unsigned)s_side[!q->side].type) != U_AIR &&
+                !s_side[!q->side].ship) { s_runs[q->side] = 1; start = q->side + 1; }
+            if (s_arm[q->side].kind == A_NONE) s_arm[q->side].kind = what == S_BULLET ? A_BULLET : what == S_CANNON ? A_CANNON : what == S_BOMB ? A_BOMB : what == S_ROCKET ? A_ROCKET : what == S_FLAME ? A_FLAME : what == S_TORPEDO ? A_TORPEDO : A_GUN;
+            if (s_arm[q->side].kind == A_BOMB && s_arm[q->side].size == 75) s_arm[q->side].size = 250;
             const Side *sd = &s_side[q->side];
             int from = -1;
             float best = 1e9f, f = q->vx > 0 ? 1.0f : -1.0f;
@@ -1530,9 +1648,9 @@ static void read_shots(void)
                 SeaPoint p = ship_gun(q->side, what);
                 float far_ = distant() ? .3f : 0, len = sqrtf(1 + far_ * far_);
                 q->ox = p.x + (float)sd->shift - x; q->oy = p.y - y;
-                q->size = what == S_SHELL ? .55f + .13f * calibre(sd->type) : what == S_BOMB ? .55f : .85f;
+                q->size = what == S_SHELL ? .55f + .13f * calibre(q->side) : what == S_BOMB ? .55f : .85f;
                 q->fresh = 1;
-                if (what == S_SHELL) ad_sea_gun(!sd->left, p.x, p.y, f / len, -far_ / len, p.k, calibre(sd->type));
+                if (what == S_SHELL) ad_sea_gun(!sd->left, p.x, p.y, f / len, -far_ / len, p.k, calibre(q->side));
                 else if (what == S_BULLET || what == S_CANNON || what == S_ROCKET) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, .7f);
                 goto known;
             }
@@ -1544,11 +1662,21 @@ static void read_shots(void)
             }
             if (best > 230) q->ox = q->oy = 0;
             else if (from >= 0) { s_fired[q->side][from]++; s_side[q->side].empty[from] = RELOAD; }
-            const Image *im = pose(sd->type, q->rank, 0);
             q->size = is_whole((unsigned)sd->type) ? 1.1f : s_rank_size[q->rank];
-            float big = what != S_SHELL ? 1 : g_ram[o + 7] == 0x2D ? 1.25f : im && !is_whole((unsigned)sd->type) && (float)im->w < 120 * q->size ? .75f : 1;
             q->fresh = 1;
-            if (what != S_BOMB && what != S_TORPEDO && what != S_FLYBOMB) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, q->size * big);
+            if (what == S_SHELL || what == S_ROCKET) {
+                int raised_ = distant() && from >= 0;
+                float tilt = raised_ ? atanf(q->vy / (fabsf(q->vx) + .01f)) * f : 0;
+                int arm = s_arm[q->side].kind;
+                float loud = arm == A_FAUST ? .34f : arm == A_ROCKET ? .8f * arm_grows(q->side, 132, .4f) : arm_grows(q->side, 88, .6f);
+                loud = loud < .4f ? .4f : loud > 2.2f ? 2.2f : loud;
+                if (arm != A_FAUST || s_arm[q->side].size != 83)                        /* a PIAT is a spring */
+                    ad_fx_add(FX_MUZZLE, x + q->ox, y + q->oy, q->size * loud, what == S_ROCKET ? f < 0 : f > 0, tilt, q->rank, i + (unsigned)s_battles);
+                if (what == S_SHELL && from >= 0) {
+                    float kick = (unit_kind((unsigned)sd->type) == U_GUN ? 6.5f : unit_kind((unsigned)sd->type) == U_FIXED ? 0 : 10) * arm_grows(q->side, 88, .5f);
+                    s_side[q->side].kick[from] = 1; s_side[q->side].kick_by[from] = (kick > 17 ? 17 : kick) * q->size;
+                }
+            } else if (what != S_BOMB && what != S_TORPEDO && what != S_FLYBOMB) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, q->size * (what == S_CANNON ? .8f * arm_grows(q->side, 20, .5f) : 1));
         known:;
         }
         float slip = q->fresh ? 0 : x - q->x - q->vx * (float)s_ticks;
@@ -1576,6 +1704,7 @@ static void read_shots(void)
         q->age += s_ticks;
     }
     for (int i = 0; i < 64; i++) if (s_blast[i].age) s_blast[i].x += pan;
+    if (start) start_runs(start - 1);
 }
 
 static void haze(const Canvas *c, float x, float y, float r, uint32_t col, unsigned a)
@@ -1612,20 +1741,26 @@ static void missile(const Canvas *c, float x, float y, float cs, float sn, float
     }
 }
 
-static void bomb(const Canvas *c, float x, float y, float cs, float sn, float len, float r)
+/* What an aircraft drops, by whose aircraft it is and what it carries; len: metres. */
+static const Image *bomb_of(int type, int uniform, float *len)
 {
-    int R = (int)(len * .5f + r) + 3;
-    for (int j = -R; j <= R; j++) for (int i = -R; i <= R; i++) {
-        float u = ((float)i * cs + (float)j * sn) / (len * .5f), v = (float)j * cs - (float)i * sn, up = cs >= 0 ? v : -v;
-        if (u > 1 || u < -1) continue;
-        float w = u > .1f ? r * sqrtf(1 - (u - .1f) * (u - .1f) / .81f) : r * (1 - (.1f - u) * (.1f - u) * .72f);
-        int fins = u < -.55f && fabsf(v) < r * (u < -.72f ? 1.12f : 1.12f * (-.55f - u) / .17f + .2f);
-        if (fabsf(v) > w + .6f && !fins) continue;
-        unsigned l = (unsigned)(255 - 100 * (up / (r + .5f)));
-        uint32_t col = fabsf(v) > w - .7f ? (fins && fabsf(v) < r ? 0x3E4338u : 0x14161Au) : light(u > .62f && u < .72f ? 0xA8923Cu : 0x5C6450u, l, l, l) & 0xFFFFFFu;
-        blend(c, (int)x + i, (int)y + j, col, 252);
-    }
+    static const Image *im[4];
+    static const char *const name[4] = { "ord_sc250", "ord_gp500", "ord_an64", "ord_fab250" };
+    static const float length[4] = { 1.64f, 1.50f, 1.51f, 1.50f };
+    int k = uniform == 1 ? 1 : uniform == 2 ? 2 : uniform == 3 ? 3 : 0;
+    float big = 1;
+    if (type == 133 || type == 173) big = .62f;
+    else if (type == 192 || type == 148 || type == 189) big = .78f;
+    else if (type == 93 || (type >= 135 && type <= 138) || type == 186 || type == 143 || type == 144 || type == 147 || type == 183 || (type >= 156 && type <= 166) || type == 190) big = 1.22f;
+    if ((type >= 139 && type <= 147) || type == 94 || type == 167 || type == 168 || type == 171 || (type >= 177 && type <= 183 && type != 180) || type == 192) k = 1;
+    else if ((type >= 158 && type <= 166) || type == 190) k = 2;
+    else if ((type >= 148 && type <= 157) || type == 189) k = 3;
+    else if (type == 93 || (type >= 132 && type <= 138) || (type >= 172 && type <= 176) || type == 180 || (type >= 184 && type <= 188)) k = 0;
+    *len = length[k] * big;
+    if (!im[k]) im[k] = find(name[k]);
+    return im[k];
 }
+#define METRE 23.5f                             /* HD pixels in the front rank */
 
 static void draw_blasts(const Canvas *c)
 {
@@ -1639,34 +1774,88 @@ static void draw_blasts(const Canvas *c)
             if (b->age > 3) continue;
             streak(c, b->x + cs * 20 * k, b->y + sn * 20 * k, cs, sn, 24 * k, 8 * k, 0xFF9A2Au, 150);
             streak(c, b->x + cs * 14 * k, b->y + sn * 14 * k, cs, sn, 16 * k, 5 * k, 0xFFF0B0u, 256);
-        } else if (b->what == S_SHELL) {
-            /* powder smoke rolls out ahead and thins; in front of it, for some frames, the flash */
-            if (b->age < 52) {
-                float t = a / 52, out = 1 - (1 - t) * (1 - t);
-                for (int i = 0; i < 6; i++) {
-                    float d = (10 + 78 * out * (.25f + .15f * (float)i)) * s, w = (9 + 24 * out * (.6f + .5f * rnd(i, (int)seed, 95))) * s;
-                    puff(c, b->x + cs * d + (rnd(i, (int)seed, 96) - .5f) * 14 * s * out, b->y + sn * d - out * 13 * s * rnd(i, (int)seed, 97) + (rnd(i, (int)seed, 98) - .5f) * 16 * s * out,
-                         w, t < .12f ? 0xE8B070u : 0xC9C4B8u, (unsigned)(190 * (1 - t) * (1 - t)), seed + (unsigned)i);
-                }
-            }
-            if (b->age < 11) {
-                float k = 1.3f * s * (b->age < 4 ? 1 : 1 - (a - 4) / 9);
-                streak(c, b->x + cs * 62 * k, b->y + sn * 62 * k, cs, sn, 70 * k, 19 * k, 0xF0640Eu, 200);
-                for (int e = -1; e <= 1; e += 2) {              /* side jets */
-                    float x = cs * .55f - sn * .83f * (float)e, y = sn * .55f + cs * .83f * (float)e;
-                    streak(c, b->x + x * 34 * k, b->y + y * 34 * k, x, y, 34 * k, 8 * k, 0xFF9A2Au, 190);
-                }
-                streak(c, b->x + cs * 48 * k, b->y + sn * 48 * k, cs, sn, 52 * k, 13 * k, 0xFFB93Au, 240);
-                streak(c, b->x + cs * 32 * k, b->y + sn * 32 * k, cs, sn, 34 * k, 9 * k, 0xFFF8D8u, 256);
-            }
-        } else if (b->what == S_ROCKET) {               /* the jet strikes back past the launcher */
-            float t = a / 64, out = 1 - (1 - t) * (1 - t);
-            for (int i = 0; i < 4; i++) {
-                float d = (8 + 66 * out * (.4f + .22f * (float)i)) * s;
-                puff(c, b->x - cs * d, b->y - sn * d * .5f + out * 9 * s * rnd(i, (int)seed, 97), (10 + 22 * out) * s, 0xE4E0D6u, (unsigned)(185 * (1 - t) * (1 - t)), seed + (unsigned)i);
-            }
-            if (b->age < 6) streak(c, b->x - cs * 40 * s, b->y - sn * 40 * s, -cs, -sn, 44 * s, 10 * s, 0xFFA030u, 230);
         }
+    }
+}
+
+/* One for every flame-thrower of the side, level, at the enemy in front of it: the game's own flames cross from row to row. */
+static void start_jets(int s)
+{
+    const Side *sd = &s_side[s], *foe = &s_side[!s];
+    float f = sd->left ? 1.0f : -1.0f;
+    for (int n = 0, at = 0; n < OBJECTS && at < 24; n++) {
+        unsigned o = object_base(s) + (unsigned)n * 0x40u;
+        if (!r32(o) || !sd->seen[n] || sd->dying[n]) continue;
+        while (at < 24 && s_jet[at].on) at++;
+        if (at == 24) return;
+        int rank = is_whole((unsigned)sd->type) ? 0 : (int)(r16(o + 4) & 3u);
+        float k = s_rank_size[rank], mx, my, way = 660 * k, own = fixed(o + 0x10);
+        int behind = 0, after = 0;              /* friends before him, and behind */
+        for (int e = 0; e < OBJECTS; e++) {
+            unsigned b = object_base(s) + (unsigned)e * 0x40u;
+            if (e != n && r32(b) && sd->seen[e] && !sd->dying[e] && (r16(b + 4) & 3u) == (unsigned)rank && fabsf(fixed(b + 0x10) - own) > 8) { if ((fixed(b + 0x10) - own) * f > 0) behind++; else after++; }
+        }
+        muzzle(sd, s, n, S_FLAME, &mx, &my);
+        const Image *im = pose(sd->type, rank, 0);
+        if (im) { my += .16f * (float)im->h; mx -= f * 10 * k; }        /* not from the gun's mouth: lower and further back */
+        /* every enemy of the row gets his share: the first tank reaches over to the last of them, the last tank burns the nearest */
+        float far_[OBJECTS];
+        int many = 0;
+        for (int e = 0; e < OBJECTS; e++) {
+            unsigned b = object_base(!s) + (unsigned)e * 0x40u;
+            if (!r32(b) || !foe->seen[e] || (!is_whole((unsigned)foe->type) && (r16(b + 4) & 3u) != (unsigned)rank)) continue;
+            float d = ((fixed(b + 0x10) - 128) * Z4 - mx) * f + 6 * k;
+            if (d < 60 * k) continue;
+            int at_ = many++;
+            for (; at_ > 0 && far_[at_ - 1] > d; at_--) far_[at_] = far_[at_ - 1];
+            far_[at_] = d;
+        }
+        int whom = after < many ? after : many - 1;
+        if (many) way = far_[whom];
+        if (way > 1150 * k) way = 1150 * k;
+        if (behind) my -= 3 * k;
+        s_jet[at] = (Jet){ 1, 0, rank, behind || whom > 0, mx, my, mx + f * way, (fixed(o + 0x14) - 128) * Z4 - (behind || whom > 0 ? 14 : 5) * k, k, -(float)((n * 7) % 10) * 7 * k - (float)behind * 190 * k };
+    }
+}
+static void tick_jets(void)
+{
+    for (int i = 0; i < 24; i++) {
+        Jet *j = &s_jet[i];
+        if (!j->on) continue;
+        float way = fabsf(j->x1 - j->x);
+        if (j->len < way) j->len += JET_SPEED * j->size * (float)s_ticks;
+        else { j->len = way; j->age += s_ticks; }
+        if (j->age >= JET_STAYS + JET_ENDS) j->on = 0;
+    }
+}
+static void draw_jets(const Canvas *c, int rank, int back)
+{
+    for (int i = 0; i < 24; i++) {
+        const Jet *j = &s_jet[i];
+        if (!j->on || j->len <= 0 || j->rank != rank) continue;
+        float way = fabsf(j->x1 - j->x), rest = j->age > JET_STAYS ? way * (float)(j->age - JET_STAYS) / JET_ENDS : 0, t = j->len < way ? j->len / way : 1;
+        if (!j->back == !back) ad_fx_flame(c, j->x, j->y, j->x1, j->y1, t, rest, j->size, (int)(j->len / (5 * j->size)) + j->age + i * 9);
+        if (!back && j->len >= way) ad_fx_show(c, FX_TANK, 5 + (float)j->age * .52f, j->x1, j->y1 + 9 * j->size, .62f * j->size, i & 1, 0, (unsigned)i, 1);      /* it burns where it falls */
+    }
+}
+/* Aircraft fire along the ground: the bullets of every machine walk in two lines up to the target of its row, over it and beyond. */
+static void start_runs(int s)
+{
+    const Side *sd = &s_side[s], *foe = &s_side[!s];
+    static const int row[4] = { 700, 578, 477, 411 };
+    float f = sd->left ? 1.0f : -1.0f, heavy = s_arm[s].kind == A_CANNON ? 1.3f * arm_grows(s, 20, .3f) : 1;
+    int turn[4] = { 0, 0, 0, 0 };
+    for (int n = 0; n < OBJECTS; n++) {
+        unsigned o = object_base(s) + (unsigned)n * 0x40u;
+        if (!r32(o) || !sd->seen[n] || sd->dying[n]) continue;
+        int rank = is_whole((unsigned)sd->type) ? 0 : (int)(r16(o + 4) & 3u), want = turn[rank]++, found = 0;
+        float k = s_rank_size[rank], x = 640 + f * 330, y = (float)row[rank];
+        for (int e = 0; e < OBJECTS; e++) {
+            unsigned b = object_base(!s) + (unsigned)e * 0x40u;
+            if (!r32(b) || !foe->seen[e] || (!is_whole((unsigned)foe->type) && (r16(b + 4) & 3u) != (unsigned)rank)) continue;
+            if (!found || found <= want) { x = (fixed(b + 0x10) - 128) * Z4; found++; }
+        }
+        ad_fx_run(x + (rnd(n, s_battles, 321) - .5f) * 70 * k, y, k, heavy, f, rank, (unsigned)(n * 31 + s_battles * 7), (float)(n * 5 % 13));
     }
 }
 
@@ -1687,14 +1876,29 @@ static void draw_shots(const Canvas *c)
             streak(c, x, y, cs, sn, 40 * s, 4 * s + .8f, 0xFF7A18u, 170);
             streak(c, x, y, cs, sn, 27 * s, 2.2f * s + .6f, 0xFFF0B8u, 256);
             break;
-        case S_SHELL:                                   /* the round itself, glowing at its base */
-            streak(c, x - cs * 7 * s, y - sn * 7 * s, cs, sn, 62 * s, 3.4f * s + .6f, 0xD8D4CCu, 90);
-            streak(c, x - cs * 4 * s, y - sn * 4 * s, cs, sn, 34 * s, 4.6f * s + .6f, 0xFF9A30u, 235);
-            streak(c, x - cs * 2 * s, y - sn * 2 * s, cs, sn, 20 * s, 2.8f * s + .6f, 0xFFF2C4u, 250);
-            missile(c, x + cs * 5 * s, y + sn * 5 * s, cs, sn, 15 * s, 2.7f * s, 0x6A625Au, 0);
+        case S_SHELL: {
+            float bore = arm_grows(q->side, 88, .35f);
+            s *= bore < .7f ? .7f : bore > 1.6f ? 1.6f : bore;
+            /* The camera flies with a distant round: only its way through the air tells how fast it is, so that way is drawn. */
+            float l = distant() ? 1.9f : 1;
+            int heavy = s_side[q->side].type >= 630 && s_side[q->side].type <= 632;
+            if (heavy && i % 4) break;                      /* the game sends a stack of eight; two are enough to see */
+            if (distant()) ad_fx_line(c, x - cs * 190 * s, y - sn * 190 * s, x, y, (heavy ? 6 : 3.2f) * s, 0xE9EDEFu, .30f);
+            if (distant()) {
+                ad_fx_line(c, x - cs * 46 * s * l, y - sn * 46 * s * l, x, y, 2.6f * s + .5f, 0xFF9A40u, .42f);
+                ad_fx_line(c, x - cs * 26 * s * l, y - sn * 26 * s * l, x, y, 1.2f * s + .55f, 0xFFF8DEu, 1);
+            } else {                                        /* as large as the original's, 5 x 2 of its pixels: a body that can be seen, hot at its base */
+                sn *= .4f;                                  /* it crosses from row to row, but it flies flat */
+                float flat = sqrtf(cs * cs + sn * sn) + .001f;
+                cs /= flat; sn /= flat;
+                ad_fx_line(c, x - cs * 44 * s, y - sn * 44 * s, x - cs * 6 * s, y - sn * 6 * s, 4.4f * s + .6f, 0xFF8A34u, .62f);
+                ad_fx_line(c, x - cs * 25 * s, y - sn * 25 * s, x - cs * 7 * s, y - sn * 7 * s, 2.9f * s + .5f, 0xFFF2CCu, 1);
+            }
+            ad_fx_body(c, find("ord_shell"), x + cs * 5 * s, y + sn * 5 * s, cs, sn, (heavy ? 52 : 27) * s, 256);
             break;
+        }
         case S_ROCKET: {
-            float len = (code == 0x20 ? 120 : code == 0x30 ? 26 : code == 0x26 ? 42 : 32) * s, r = (code == 0x20 ? 14 : code == 0x26 ? 3.1f : 2.5f) * s;
+            float len = (code == 0x20 ? 160 : code == 0x30 ? 20 : code == 0x26 ? 34 : 30) * s;
             for (int n = q->n - 1; n > 0; n--) {        /* smoke along its way, wider and thinner with age */
                 float t = (float)n / 28, dx = q->tx[n - 1] - q->tx[n], dy = q->ty[n - 1] - q->ty[n];
                 float gap = (3 + 5 * t) * s, way = sqrtf(dx * dx + dy * dy);
@@ -1705,7 +1909,12 @@ static void draw_shots(const Canvas *c)
             streak(c, x - cs * len * .5f, y - sn * len * .5f, -cs, -sn, 1, 5 * s, 0xFFF0C0u, 256);
             streak(c, x - cs * len * .42f, y - sn * len * .42f, cs, sn, len * .95f, 6 * s, 0xFF8A20u, 230);
             streak(c, x - cs * len * .42f, y - sn * len * .42f, cs, sn, len * .5f, 3.4f * s, 0xFFF4CCu, 256);
-            missile(c, x, y, cs, sn, len, r, 0x5E6248u, 1);
+            {
+                int own = s_side[q->side].type, nation = s_side[q->side].uniform;
+                const char *name = code == 0x20 ? "ord_v2" : own == 515 || own == 531 ? "ord_rkt380" : unit_kind((unsigned)own) == U_MEN || code == 0x30 ? "ord_faust" : unit_kind((unsigned)own) == U_AIR || nation == 1 || nation == 2 || nation == 3 ? "ord_rp132" : "ord_nw150";
+                float metres = code == 0x20 ? 7 : own == 515 ? 1.44f : own == 531 ? 1.2f : own == 609 ? 1.5f : own == 121 ? .7f : name[4] == 'f' ? .8f : name[4] == 'r' ? 1.42f : 1.2f;
+                ad_fx_body(c, find(name), x, y, cs, sn, metres * METRE * s, 256);
+            }
             break;
         }
         case S_BOMB:
@@ -1717,7 +1926,9 @@ static void draw_shots(const Canvas *c)
             else {                                      /* leaves level, then the nose drops */
                 float a = atan2f(sn, fabsf(cs)) * 1.15f;
                 if (a > 1.45f) a = 1.45f;
-                bomb(c, x, y, cs < 0 ? -cosf(a) : cosf(a), sinf(a), 50 * s, 6.6f * s);
+                float metres;
+                const Image *im = bomb_of(s_side[q->side].type, s_side[q->side].uniform, &metres);
+                ad_fx_body(c, im, x, y, cs < 0 ? -cosf(a) : cosf(a), sinf(a), metres * METRE * s, 256);
             }
             break;
         case S_FLYBOMB: {
@@ -1728,25 +1939,70 @@ static void draw_shots(const Canvas *c)
             break;
         }
         case S_TORPEDO:
-            if (!torpedo_swims(o) && !s_side[q->side].ship) missile(c, x, y, cs, sn * .6f, 62 * s, 5.6f * s, 0x6E7680u, 1);
+            if (!torpedo_swims(o) && !s_side[q->side].ship) ad_fx_body(c, find("ord_torpedo"), x, y, cs, sn * .6f, 5.5f * METRE * s, 256);
             break;
         case S_FLAME: {
-            float mx = q->tx[q->n - 1], my = q->ty[q->n - 1];
-            float way = sqrtf((x - mx) * (x - mx) + (y - my) * (y - my)), rest = q->age > 9 ? way * (float)(q->age - 9) / 18 : 0;
-            static const uint32_t col[3] = { 0x3A302Au, 0xE8520Cu, 0xFFC848u };
-            for (int layer = 0; layer < 3; layer++)     /* a jet from the nozzle: thin there, a rolling cloud ahead */
-                for (float d = rest; d <= way; ) {
-                    float t = way > 1 ? d / way : 1, r = (5 + 20 * t * t + 5 * t) * s;
-                    int n = (int)(d * .7f);
-                    float X = mx + (x - mx) * t, Y = my + (y - my) * t - sinf(t * 3.14f) * 12 * s + (rnd(n, q->age / 2, 99) - .5f) * r * .7f;
-                    puff(c, X, Y - (layer ? 0 : r * .55f), r * (layer == 0 ? 1.3f : layer == 1 ? 1.1f : .6f), col[layer],
-                         layer == 0 ? (unsigned)(90 * t) : 225, (unsigned)(q->age * 3 + n + i * 7 + layer));
-                    d += r * .42f + 1;
-                }
+            if (!s_jets[q->side]) { s_jets[q->side] = 1; start_jets(q->side); }
             break;
         }
         }
     }
+}
+
+/* A distant fight begins at the guns, then the camera follows the rounds for two screens: the game scrolls its whole picture by 7 pixels a V-int. Here
+ * the ground rushes by, blurred by its speed, and what lies beyond its edge goes slowly. The ground's picture is laid down mirrored every
+ * other time, so that after two screens it is the one it began with. */
+typedef struct { int cam, step, edge; } Rush;
+static int mirrored(int x)
+{
+    x = (x % 2560 + 2560) % 2560;
+    return x < 1280 ? x : 2559 - x;
+}
+/* What the camera sees at column x of the first picture's row: left of it lies the target's ground, all the way. */
+static uint32_t back_at(int y, int x)
+{
+    if (s_split == 2) {                         /* the screen where one ground becomes the other is the second of three */
+        x += 1280;
+        return x < 0 ? s_beyond[y][mirrored(x)] : x < 1280 ? s_back[y][x] : s_home[y][mirrored(x)];
+    }
+    return x < 0 && s_split ? s_beyond[y][mirrored(x)] : s_back[y][mirrored(x)];
+}
+/* What lies beyond the ground's edge moves too little to change with it: it changes in its place. */
+static uint32_t far_at(int y, int x, unsigned over)
+{
+    if (s_split != 2) return back_at(y, x);
+    x = mirrored(x + 1280);
+    return over == 0 ? s_home[y][x] : over >= 256 ? s_beyond[y][x] : mix(s_home[y][x], s_beyond[y][x], over);
+}
+static void rush_row(void *ctx, int y)
+{
+    const Rush *q = ctx;
+    enum { LONG = 40 };
+    uint32_t line[1280 + LONG], *d = s_scene[y];
+    float near = unit_range((float)(y - q->edge) / 34);
+    int far_ = q->cam / 6, n = (int)((float)q->step * (near > 0 ? .45f + .5f * unit_range((float)(y - q->edge) / 380) : .12f));
+    if (n > LONG) n = LONG;
+    if (n < 1) n = 1;
+    unsigned a = (unsigned)(256 * near), over = (unsigned)(256 * unit_range((float)(q->cam - 900) / 900));
+    for (int x = 0; x < 1280 + n; x++) {
+        uint32_t p = a ? back_at(y, x - q->cam) : 0;
+        line[x] = a == 256 ? p : a ? mix(far_at(y, x - far_, over), p, a) : far_at(y, x - far_, over);
+    }
+    if (n == 1) { memcpy(d, line, 1280 * sizeof *d); return; }
+    unsigned R = 0, G = 0, B = 0, m = 65536u / (unsigned)n;
+    for (int x = 0; x < n; x++) { R += line[x] >> 16 & 255u; G += line[x] >> 8 & 255u; B += line[x] & 255u; }
+    for (int x = 0; x < 1280; x++) {
+        d[x] = 0xFF000000u | (R * m >> 16) << 16 | (G * m >> 16) << 8 | B * m >> 16;
+        uint32_t o = line[x], i = line[x + n];
+        R += (i >> 16 & 255u) - (o >> 16 & 255u); G += (i >> 8 & 255u) - (o >> 8 & 255u); B += (i & 255u) - (o & 255u);
+    }
+}
+static int camera(const GVDP *v)
+{
+    if (!distant()) return 0;
+    unsigned at = ((unsigned)(v->reg[13] & 0x3Fu) << 10) + 144u * 4u + 2u;                 /* one entry for eight lines */
+    int x = (int16_t)v16(v, at);
+    return x < 0 || x > 1024 ? s_cam : x * Z4;
 }
 
 static void battle_scene(const GVDP *v)
@@ -1759,7 +2015,14 @@ static void battle_scene(const GVDP *v)
     if (s_ticks > 16) s_ticks = 16;
     read_sprites(v);
     Canvas c = { &s_scene[0][0], 320 * Z4, FIELD_H, SCENE_W };
-    for (int y = 0; y < FIELD_H; y++) memcpy(s_scene[y], s_back[y], sizeof s_back[y]);
+    int cam = camera(v), moved = cam - s_cam;
+    if (moved < 0 || moved > 640) moved = 0;
+    s_cam = cam;
+    int apart = s_split == 2 && distant();
+    if (cam || apart) { Rush q = { cam, moved / (s_ticks > 0 ? s_ticks : 1), s_edge }; ad_parallel(FIELD_H, rush_row, &q); }
+    else for (int y = 0; y < FIELD_H; y++) memcpy(s_scene[y], s_back[y], sizeof s_back[y]);
+    ad_fx_tick(s_ticks, (float)moved);
+    tick_jets();
     int ships = s_side[0].ship || s_side[1].ship, shift[2] = { 0, 0 };
     if (ships) {
         ad_sea_tick(s_ticks);
@@ -1776,8 +2039,11 @@ static void battle_scene(const GVDP *v)
     }
     for (int rank = 3; rank >= 0; rank--) {
         if (rank == 1) for (int s = 0; s < 2; s++) if (is_whole((unsigned)s_side[s].type)) draw_whole(&c, s);
+        draw_jets(&c, rank, 1);
         draw_side(&c, 0, rank);
         draw_side(&c, 1, rank);
+        draw_jets(&c, rank, 0);
+        ad_fx_draw(&c, rank);
     }
     read_shots();
     if (ships) { sea_hits(); ad_sea_draw_effects(&c, 0, shift); }
@@ -1807,7 +2073,8 @@ static void battle_scene(const GVDP *v)
     draw_shots(&c);
     for (int y = 660; y < FIELD_H; y++)
         for (int x = 0; x < 320 * Z4; x++) {
-            uint32_t p = s_front[y - 660][x];
+            int at = x - cam + (apart ? 1280 : 0);
+            uint32_t p = !cam && !apart ? s_front[y - 660][x] : (at < 0 && s_split ? s_front_over : apart && at >= 1280 ? s_front_home : s_front)[y - 660][mirrored(at)];
             if (p >> 24) s_scene[y][x] = mix(s_scene[y][x], p, (p >> 24) + (p >> 31));
         }
     if (s_weather >= RAIN) falling(&c, t, ships);

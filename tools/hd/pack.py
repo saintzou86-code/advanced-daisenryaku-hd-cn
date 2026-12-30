@@ -60,6 +60,9 @@ def write(path, images):
                 flat, base = {first: argb(images[first])}, number[first] + 1
             r = runs(px, flat[first] if base else None)
             data, w = struct.pack("<II", base, len(r)) + r.astype("<u4").tobytes(), im.width | 0x80000000
+        elif name.startswith("fx_"):                      # mostly clear
+            r = runs(argb(im), None)
+            data, w = struct.pack("<II", 0, len(r)) + r.astype("<u4").tobytes(), im.width | 0x80000000
         else:
             data = np.asarray(im.convert("RGBA"))[..., [2, 1, 0, 3]].tobytes()
         head.append(struct.pack("<24sIII", name.encode(), w, im.height, offset))

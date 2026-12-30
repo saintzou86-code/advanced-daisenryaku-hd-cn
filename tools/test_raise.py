@@ -72,7 +72,7 @@ def shoot(kind, enemy, out, weather=0, season=0):
         with tempfile.TemporaryDirectory(prefix="ad-raise-") as folder:
             path = Path(folder) / "raise.input"
             path.write_text(script(kind, enemy, min(4, weapon.distance), weapon.slot, shift, weather, season), encoding="ascii")
-            with session(boot=[], env={"AD_START": "0", "AD_CREW": "0"}, script=path) as g:
+            with session(boot=[], env={"AD_START": "0", "AD_CREW": "0", "AD_RECOIL": "0"}, script=path) as g:
                 end = time.monotonic() + (120 if enemy else 60)
                 while g.proc.poll() is None and time.monotonic() < end:
                     time.sleep(.1)
@@ -145,13 +145,14 @@ def check(case, art, out, weather, season):
     ahead = poses[0].width // 2 - full[0]
     x, y = round(x + ahead * (1 if left else -1)), round(foot - full[1])
     r, g, b = (pixels[y - 45:y + 45, max(x - 70, 0):x + 70].transpose(2, 0, 1))
-    hot = (r > 235) & (g > 200) & (b > 120) & (r - b > 25)
-    ys, xs = np.nonzero(hot & (hot.sum(0) > 2))
+    hot = (r > 235) & (g > 200) & (b > 120) & (r - b > 15)
+    hot[:33] = hot[58:] = False                 # the flame itself, not the roofs and barrels it lights up
+    ys, xs = np.nonzero(hot & (hot.sum(0) > 4))
     assert len(xs) > 60, (case, "no flash at the raised mouth")
     way = (xs - (x - max(x - 70, 0))) * (1 if left else -1)          # forward of the mouth
     root = way.min()
     off = ys[way < root + 8].mean() - 45
-    assert -6 <= root <= 16 and abs(off) < 8, (case, "flash", root, off)
+    assert (-20 if kind in RAILWAY else -10) <= root <= 16 and abs(off) < 8, (case, "flash", root, off)
     print(f"{case}: rest, half, full on the {'left' if left else 'right'}, mouth {full[1]:.0f} above the foot; flash begins {root} px ahead, {off:+.0f} px down ok", flush=True)
 
 

@@ -6,6 +6,7 @@
  * What happens, and when, is read from the game by ad_hd.c.
  */
 #include "ad_sea.h"
+#include "ad_fx.h"
 #include "ad_hd.h"
 
 #include <stdio.h>
@@ -396,39 +397,19 @@ void ad_sea_tick(int ticks)
 
 static void draw_gun(const Canvas *c, const Fx *f, float dx)
 {
-    float t = (float)f->age / 74, out = 1 - (1 - t) * (1 - t) * (1 - t), L = 5.6f * f->k * powf(f->power, .55f), x = f->x + dx, y = f->y;
-    for (int i = 0; i < 5; i++) {               /* powder smoke: rolls out ahead, rises, thins */
-        float u = (.18f + .30f * (float)i) * L * (.35f + 1.05f * out), r = L * (.15f + .36f * out) * (.75f + .10f * (float)i) * (.85f + .3f * rnd(i, (int)f->seed, 201));
-        float X = x + f->cs * u + (rnd(i, (int)f->seed, 202) - .5f) * L * .25f * out, Y = y + f->sn * u - out * L * (.16f + .26f * rnd(i, (int)f->seed, 203));
-        cloud(c, f->seed + (unsigned)i, X, Y, r, f->age < 9 ? 0xE2BC86u : 0xD0CABEu, f->age < 9 ? .52f - .05f * (float)f->age : 0, 215 * powf(1 - t, 1.5f), i & 1);
-    }
-    if (f->age < 8) {
-        float a = (float)f->age, k = a < 3 ? .75f + .12f * a : 1 - (a - 3) * .14f;
-        glow(c, x + f->cs * L * .4f, y + f->sn * L * .4f, L * 1.5f, (unsigned)(74 * k));
-        for (int i = 0; i < 4; i++) {
-            float u = (.10f + .26f * (float)i) * L * k, r = L * k * (i == 0 ? .13f : i == 1 ? .21f : i == 2 ? .20f : .13f);
-            cloud(c, f->seed + 3u + (unsigned)i, x + f->cs * u, y + f->sn * u, r * 1.25f, 0xE07818u, .92f - .07f * a, 250, i & 1);
-        }
-        ellipse(c, x + f->cs * L * .16f * k, y + f->sn * L * .16f * k, L * .17f * k, L * .055f * k, 0xFFFBE8u, (unsigned)(250 * k));
-    }
+    float L = 5.6f * f->k * powf(f->power, .55f);
+    ad_fx_muzzle(c, (float)f->age, f->x + dx, f->y, L / 44, f->cs > 0, atan2f(f->sn, fabsf(f->cs)) * (f->cs > 0 ? 1 : -1), f->seed);
 }
 
 static void draw_burst(const Canvas *c, const Fx *f, float dx, float dy)
 {
-    float t = (float)f->age / 58, R = f->k * 3.3f * powf(f->power, .42f), x = f->x + dx, y = f->y + dy;
-    float grow = 1 - (1 - t) * (1 - t) * (1 - t), heat = 1.0f - (float)f->age / 25;
-    if (f->age < 9) glow(c, x, y, R * 3.0f, (unsigned)(120 - f->age * 13));
-    for (int i = 5; i >= 0; i--) {              /* the hot middle last, dark smoke round it */
-        float a = rnd(i, (int)f->seed, 211) * 6.28f, d = R * (.15f + .75f * grow) * (i ? 1 : 0), hot = heat * (i ? .92f - .09f * (float)i : 1.15f);
-        cloud(c, f->seed + (unsigned)i, x + cosf(a) * d, y + sinf(a) * d * .75f - grow * R * (.35f + .85f * rnd(i, (int)f->seed, 212)),
-              R * (.60f + .46f * grow) * (.8f + .4f * rnd(i, (int)f->seed, 213)), 0x57504Au, hot > .04f ? hot : 0, 245 * powf(1 - t, .8f), i & 1);
-    }
-    if (f->age < 7) ellipse(c, x, y - R * .1f, R * (.62f - .05f * (float)f->age), R * (.50f - .04f * (float)f->age), 0xFFF9DCu, (unsigned)(250 - f->age * 30));
+    float R = f->k * 3.3f * powf(f->power, .42f), x = f->x + dx, y = f->y + dy;
+    if (f->age < 9) glow(c, x, y, R * 3.0f, (unsigned)(90 - f->age * 10));
+    ad_fx_show(c, FX_AIR, (float)f->age, x, y - R * .3f, R / 31, (int)(f->seed & 1u), 0, f->seed, 1);
+    if (f->age < 6) ellipse(c, x, y - R * .1f, R * (.62f - .05f * (float)f->age), R * (.50f - .04f * (float)f->age), 0xFFF9DCu, (unsigned)(250 - f->age * 34));
     if (f->age < 34) for (int i = 0; i < 11; i++) {                /* pieces and sparks */
-        float a = -2.9f + rnd(i, (int)f->seed, 214) * 2.7f, v = R * (.05f + .085f * rnd(i, (int)f->seed, 215)), q = (float)f->age;
-        float X = x + cosf(a) * v * q, Y = y + sinf(a) * v * q + .055f * q * q;
-        if (f->age < 20) ellipse(c, X, Y, 1.4f + f->k * .12f, 1.2f + f->k * .10f, i & 1 ? 0xFFD27Au : 0xFF9A30u, (unsigned)(250 - q * 9));
-        else ellipse(c, X, Y, 1.6f, 1.4f, 0x26262Au, 200);
+        float a = -2.9f + rnd(i, (int)f->seed, 214) * 2.7f, v = R * (.05f + .085f * rnd(i, (int)f->seed, 215)), q = (float)f->age, X = x + cosf(a) * v * q, Y = y + sinf(a) * v * q + .055f * q * q;
+        ad_fx_line(c, X - cosf(a) * v * 2, Y - (sinf(a) * v + .11f * q) * 2, X, Y, 1.2f + f->k * .08f, i % 3 ? 0xFFB04Au : 0x26262Au, q < 20 ? .9f : .9f * (34 - q) / 14);
     }
 }
 

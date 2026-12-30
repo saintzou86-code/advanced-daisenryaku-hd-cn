@@ -184,7 +184,7 @@ RANKS = (1, .82, .62, .5)
 
 
 AIR = 192                                      # nearest rank, a fighter of 8.7 m; bigger ones grow with the root
-WHOLE = {629: 640, 630: 600, 631: 610, 632: 380, 625: 270, 626: 600, 628: 640, 671: 470, 672: 520, 673: 560, 674: 600, 675: 600, 676: 610, 677: 480, 678: 520, 679: 400}
+WHOLE = {629: 640, 630: 600, 631: 610, 632: 380, 625: 420, 626: 600, 628: 640, 671: 470, 672: 520, 673: 560, 674: 600, 675: 600, 676: 610, 677: 480, 678: 520, 679: 400}
 FORTS = {619: 190, 620: 190, 621: 120, 622: 200, 624: 210, 623: 230, 681: 48}
 AIRCRAFT, SHIPS, GUNS = (*range(0, 277), 680), range(671, 680), range(575, 619)
 
@@ -486,7 +486,7 @@ if __name__ == "__main__":
         images.update(try_style.read(args.out))
         sea_art()
         import worn
-        images.update({n: worn.scene(im) for n, im in images.items() if n.startswith("sea_")})
+        images.update({n: worn.packed_sea(images[n]) for n in ("sea_rough", "sea_ice", "sea_harbour")})      # data, not pictures
         write(args.out)
         sys.exit()
     if args.text:
@@ -500,8 +500,12 @@ if __name__ == "__main__":
     if not args.legacy:
         style.apply(images, load)
         sea_art()
+    import blasts
     import crew
+    import ordnance
     images.update(crew.pictures())
+    images.update(blasts.pictures())
+    images.update(ordnance.pictures())
     intro_art()
     lettering()
     if not args.legacy and not args.plain:
