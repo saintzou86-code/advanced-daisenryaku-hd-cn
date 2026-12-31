@@ -21,8 +21,10 @@ POSE = 3                                        # number of a resting pose in th
 ROOM = .35                                      # canvas above, share of the width
 STEPS = (9, 18)                                 # degrees above the resting barrel, as in the original
 # Anti-aircraft guns that were drawn high keep that angle as their highest.
-MORE = {612: (12, 24), 613: (16, 33), 614: (13, 26), 615: (13, 26), 616: (16, 33), 617: (16, 33), 618: (14, 28), 548: (7, 14), 557: (8, 16), 623: (7, 14)}
-DRAWN = {"drawn": (594, 605, 607, 610), "drawn_cars": (557, 559), "drawn_flak": (523, 526, 548, 555, 556), "drawn_more": (623,),
+MORE = {612: (12, 24), 613: (16, 33), 614: (13, 26), 615: (13, 26), 616: (16, 33), 617: (16, 33), 618: (14, 28), 548: (7, 14), 557: (8, 16), 623: (7, 14),
+        542: (10, 21), 543: (9, 17), 544: (12, 25), 546: (14, 29), 547: (10, 21), 549: (10, 20), 550: (12, 25), 552: (9, 18), 553: (12, 25)}      # against aircraft in near fights
+ICON = (542, 543, 546, 547)                     # the map shows them with their guns up
+DRAWN = {"drawn": (594, 605, 607, 610), "drawn_cars": (549, 550, 552, 553, 557, 559), "drawn_flak": (523, 526, 542, 543, 544, 546, 547, 548, 555, 556), "drawn_more": (623,),
          "drawn_guns": (*range(595, 605), 606, *range(611, 619)), "drawn_tanks": (525, 527, 528, 529, 530)}
 
 

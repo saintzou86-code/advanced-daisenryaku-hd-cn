@@ -211,17 +211,18 @@ def painted_units():
         w = WHOLE.get(uid) or FORTS.get(uid) or (AIR * (metres / 8.7) ** .5 if air else metres * PER_METRE)
         still = air or ship or uid in WHOLE or uid in FORTS or uid in GUNS
         frames = [im] if still else [vehicles.moving(im, [], (im.height - 14, im.height), f) for f in range(4)]
-        icon = neutral(im)
+        seen = lifted[2] if uid in raised.ICON else im
+        icon = neutral(seen)
         wide = min(94, 88 if ship else round(66 + metres * 4.5))
-        if im.height * wide / im.width > 60:
-            wide = round(im.width * 60 / im.height)
+        if seen.height * wide / seen.width > 60:
+            wide = round(seen.width * 60 / seen.height)
         if uid in units.VEHICLES:
-            right = turrets.fixed(im, uid)       # the battles have pictures of their own for these (view.py)
-            icon, wide = units.for_map(right, metres * right.width / im.width)
+            right = turrets.fixed(seen, uid)       # the battles have pictures of their own for these (view.py)
+            icon, wide = units.for_map(right, metres * right.width / seen.width)
             icon = neutral(icon)
-            if right is not im:
+            if right is not seen:
                 for n in numbers:
-                    style_icons.PAINT[n] = scaled(right, w=round(w * right.width / im.width))
+                    style_icons.PAINT[n] = scaled(right, w=round(w * right.width / seen.width))
         for uid in numbers:
             if air or uid == 682:               # the Buffalo stands outside AIRCRAFT
                 wide = units.air_icon(im, units.LENGTH.get(uid, metres))

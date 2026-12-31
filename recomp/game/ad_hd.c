@@ -910,10 +910,10 @@ static const Image *pose(int type, int rank, int frame)
  * light comes from the upper left on both. NULL = none, the right side's picture is mirrored. */
 static const Image *left_pose(int type, int rank, int frame)
 {
-    static const Image *im[UNIT_TYPES][4][4];
-    static uint8_t asked[UNIT_TYPES][4][4];
-    if (type < 0 || type >= UNIT_TYPES) return NULL;
-    rank &= 3; frame &= 3;
+    static const Image *im[UNIT_TYPES][4][6];
+    static uint8_t asked[UNIT_TYPES][4][6];
+    if (type < 0 || type >= UNIT_TYPES || frame > 5) return NULL;
+    rank &= 3;
     if (!asked[type][rank][frame]) {
         char name[24];
         snprintf(name, sizeof name, "l%d_r%d_%d", type, rank, frame);
@@ -926,8 +926,35 @@ static const Image *left_pose(int type, int rank, int frame)
 /* A gun with raised barrel, NULL at rest and for all that do not raise it. In a distant fight the game lays the gun in two
  * steps before it fires: animation frame 0 -> 1 -> 2 of the object ($0170BA). */
 #define RAISED 3                                /* + 1, + 2 (tools/hd/raised.py) */
-static const Image *raised(int type, unsigned o)
+/* Flak in a near fight with aircraft: the original has a second picture of these units, with the guns up; 548 and 612 have none there and
+ * raise them here all the same. */
+static int is_flak(int type) { return (type >= 535 && type <= 553) || type == 684 || type == 612; }
+static int aims_up(const Side *sd)
 {
+    int type = sd->type, foe = s_side[sd == &s_side[0]].type;
+    return is_flak(type) && g_ram[0xCDC5] != 1 && foe >= 0 && unit_kind((unsigned)foe) == U_AIR &&
+           pose(type, 0, RAISED + 2) != NULL;
+}
+/* A picture with raised guns whose running gear turns: the lower part comes from the driving picture, where all that stands still is the same. */
+static const Image *rolling(const Image *up, const Image *drive, int step)
+{
+    static struct { const Image *up, *drive; Image im; } made[64];
+    static int n;
+    if (!step || !up || !drive || drive->w != up->w || drive->h > up->h) return up;
+    for (int i = 0; i < 64; i++) if (made[i].up == up && made[i].drive == drive) return &made[i].im;
+    int k = n++ & 63, low = drive->h * 2 / 5;
+    uint32_t *px = malloc((size_t)up->w * (size_t)up->h * 4);
+    if (!px) return up;
+    memcpy(px, up->px, (size_t)up->w * (size_t)up->h * 4);
+    memcpy(px + (size_t)up->w * (size_t)(up->h - low), drive->px + (size_t)up->w * (size_t)(drive->h - low), (size_t)up->w * (size_t)low * 4);
+    free((void *)made[k].im.px);
+    made[k].up = up; made[k].drive = drive; made[k].im = *up; made[k].im.px = px;
+    return &made[k].im;
+}
+static const Image *raised(const Side *sd, unsigned o)
+{
+    int type = sd->type;
+    if (aims_up(sd)) return pose(type, (int)(r16(o + 4) & 3u), RAISED + 2);
     unsigned frame = r16(o + 4) >> 2, code = r32(o);
     return (frame == 1 || frame == 2) && !(code >= 0x16880u && code < 0x16B20u) ? pose(type, (int)(r16(o + 4) & 3u), RAISED + (int)frame) : NULL;
 }
@@ -1337,6 +1364,7 @@ static void draw_side(const Canvas *c, int s, int rank)
             if (blown && vehicle) {
                 const Image *up = sd->laid[i];
                 const Image *own = sd->left && vehicle && !up ? left_pose(sd->type, rank, 0) : NULL;
+                if (sd->left && up && aims_up(sd) && left_pose(sd->type, rank, RAISED + 2)) own = up = left_pose(sd->type, rank, RAISED + 2);
                 if (!t) {                       /* the fire is as large as what burns, and as what set it on fire */
                     int by = !s, arm = s_arm[by].kind, gun = what == U_GUN || what == U_FIXED;
                     unsigned n = seed * 7u + (unsigned)s_battles;
@@ -1372,9 +1400,14 @@ static void draw_side(const Canvas *c, int s, int rank)
             float sway = sinf((float)(sd->travel[i] * .004f) + (float)i * 1.7f) * 5 * k;
             if (im) blit(c, im, x - im->w / 2, foot - (int)(26 * k) - im->h / 2 + (int)lrintf(sway), flip, 256, s_weather >= RAIN ? s_weather_tint[s_weather] : NULL);
         } else if (vehicle) {
-            const Image *up = sd->laid[i] = raised(sd->type, o);
+            const Image *up = raised(sd, o);
+            sd->laid[i] = up;
             int step_ = moved && pose(sd->type, rank, 1) ? (int)(sd->travel[i] / 5) & 3 : 0;
             const Image *own = sd->left && !up ? left_pose(sd->type, rank, step_) : NULL;
+            if (up && aims_up(sd)) {            /* they come with their guns up, as in the original */
+                if (sd->left && left_pose(sd->type, rank, RAISED + 2)) own = up = rolling(left_pose(sd->type, rank, RAISED + 2), left_pose(sd->type, rank, step_), step_);
+                else up = rolling(up, pose(sd->type, rank, step_), step_);
+            }
             if (sd->empty[i] > 0) sd->empty[i] -= s_ticks;
             x += recoil(sd, i);
             draw_crew(c, sd, i, rank, x, foot, flip, k, 1, 0);
@@ -1470,11 +1503,21 @@ static void muzzle(const Side *sd, int s, int i, int what, float *mx, float *my)
     } else {
         ahead = !vehicle ? (rider ? 8 * k + .293f * w : -12 * k + .5f * w) : what == S_ROCKET ? .12f * w : what == S_BULLET ? .3f * w : .5f * w + 12 * k;
         up = h * (!vehicle ? (rider ? .62f : .85f) : what == S_ROCKET ? .9f : kind == U_GUN ? .8f : .74f);
-        const Image *high = vehicle && what == S_SHELL ? whole ? laid_whole(sd->type, o) : raised(sd->type, o) : NULL;
+        const Image *high = vehicle && (what == S_SHELL || aims_up(sd)) ? whole ? laid_whole(sd->type, o) : raised(sd, o) : NULL;
         float x, y;
         if (high && im && mouth(high, im, &x, &y)) {
             ahead = .5f * w - x + 20 * k;       /* draw_side sets vehicles 20 ahead, stand 2 lower */
             up = (float)high->h - y - 2;
+        } else if (!high && vehicle && im && is_flak(sd->type) && (what == S_SHELL || what == S_BULLET || what == S_CANNON)) {
+            const Image *laid = pose(sd->type, rank, RAISED + 2);
+            if (laid && mouth(im, laid, &x, &y)) {              /* the level barrel: what the picture with raised guns has not */
+                ahead = .5f * w - x + 20 * k;
+                up = (float)im->h - y - 2;
+            }
+            if (laid && ahead < .2f * w && mouth(laid, im, &x, &y)) {       /* hidden behind the sides (M15): it fires over the cab */
+                ahead = .5f * w - x + 20 * k;
+                up = .86f * h;
+            }
         }
     }
     if (whole && im) {                          /* one picture for the whole side, set by draw_whole */
@@ -1679,7 +1722,7 @@ static void read_shots(void)
             } else if (what != S_BOMB && what != S_TORPEDO && what != S_FLYBOMB) fire(what, x + q->ox, y + q->oy, f, q->vx, q->vy, q->size * (what == S_CANNON ? .8f * arm_grows(q->side, 20, .5f) : 1));
         known:;
         }
-        float slip = q->fresh ? 0 : x - q->x - q->vx * (float)s_ticks;
+        float slip = q->fresh || !distant() ? 0 : x - q->x - q->vx * (float)s_ticks;       /* only there the camera moves */
         if (fabsf(slip) > 2) { pan = slip; for (int n = 0; n < q->n; n++) q->tx[n] += slip; }
         q->fresh = 0;
         q->x = x; q->y = y;

@@ -163,8 +163,13 @@ the shot; frame 2 stays to the end (RAM traces of 520, 548, 594, 595, 610, 624).
   so that the raise shows.
 - `place` takes contact shadow and grass from the resting height. The flash starts at the mouth, found as the foremost
   pixels the resting picture leaves empty.
-- Anti-aircraft tanks (535-553, 684, without 548) have a second picture against aircraft in near fights; the HD ones stay as
-  they are. Towed guns of infantry are anti-tank guns: none raises its barrel.
+- **Flak in near fights with aircraft** (`aims_up` in `ad_hd.c`): the original has a second picture for 535-547, 549-553 and 684 with the guns
+  up, from the first moment on; HD shows `_5` (and `l<n>_r<rank>_5` on the left), the running gear below it from the driving picture
+  (`rolling`). 548 and 612 stay level there in the original and are raised too. The Moebelwagen 538 lets its sides down. Against ground targets
+  the barrels lie level; the flash sits at the mouth both ways (level: what the picture with raised guns has not). The map icons of 542, 543, 546
+  and 547 keep their guns up (`raised.ICON`).
+- Towed guns of infantry are anti-tank guns: none raises its barrel.
+- **Open compartments** (44 vehicles, among them all open self-propelled guns): floor, inner walls and the gun's mount are seen; no lid.
 - `tools/test_raise.py` checks poses and flash in real battles.
 
 ## Terrain (`recomp/game/ad_ground.c`)
