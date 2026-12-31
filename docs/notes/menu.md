@@ -54,6 +54,12 @@ flipped beforehand (its `eori` restores it) and the two SRAM bytes are put back 
 - **Settings** `$00698E`, also after loading a scenario with up, up, up, C: names, player, number of units, money, alliances, days, climate, kinds
   of units. **Names are typed letter by letter**; the HD text shows such a name in its letters while the cursor is in it (`typed` in `ad_hd.c`), else
   its Chinese form lies over what one types. `tools/test_editor.py`.
+- **It runs in the interpreter** (`$006304`, `recompiler-runs.md`). A stack reset (Load, Quit) is a `longjmp` out of it; until 0.9.3 the
+  framework's mark "in the floor" stayed set after that, every later miss was a silent no-op, and until the program ended "Edit" opened the
+  list of scenarios, B showed an empty list of terrain and "Settings" did nothing. `glue_floor_reset` (patch 0027) in `ad_run_from`.
+- **"Who plays"** `$012064` (third page; zh 阵营): none, player, computer, `+9` of the army's record; the page closes only with two armies left
+  that are not allied (`$00B80A`). The game keeps it shut in the campaign (`$FFCC38` = 0); in the editor the port opens it
+  (hooks `$01206C`, `$012074`).
 - Source of the two button sequences: sega.jp, album of the game; GameFAQs.
 
 ## Title card (HD art only)

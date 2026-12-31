@@ -1,0 +1,27 @@
+From df34103ec87235c18497760827cd8d1665cd8e7a Mon Sep 17 00:00:00 2001
+From: saintzou86-code <249845149+saintzou86-code@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:00:23 -0800
+Subject: [PATCH] The floor works again after a stack reset: a longjmp out of a
+ capsule left it switched off
+
+---
+ runner/glue.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/runner/glue.c b/runner/glue.c
+index 856a33c..3eb3b7c 100644
+--- a/runner/glue.c
++++ b/runner/glue.c
+@@ -2181,6 +2181,9 @@ static int is_bra_w_trampoline(uint32_t addr)
+  * not re-enter dispatch), but never recurse the floor defensively. */
+ static int s_in_floor = 0;
+ 
++/* A game that leaves a capsule with longjmp (a stack reset in the guest) calls this at its new start; else the floor stays off for good. */
++void glue_floor_reset(void) { s_in_floor = 0; }
++
+ /* ── Coverage manifest ──────────────────────────────────────────────────────
+  * Records every in-ROM address the floor executed (the missed entry + the
+  * JSR/BSR/JMP subtree it traversed) to floor_coverage.toml, deduplicated across
+-- 
+2.56.1.windows.2
+

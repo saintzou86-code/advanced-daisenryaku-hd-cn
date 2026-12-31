@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 # The version of this fork (Advanced Daisenryaku HD CN), counted apart from upstream's.
-project(AdvancedDaisenryakuRecomp VERSION 0.9.3 LANGUAGES C CXX)
+project(AdvancedDaisenryakuRecomp VERSION 0.9.3.1 LANGUAGES C CXX)
 
 # Native port of Advanced Daisenryaku via segagenesisrecomp.
 # Template: RocketKnightAdventuresRecomp/CMakeLists.txt (without launcher UI, widescreen, release packaging).

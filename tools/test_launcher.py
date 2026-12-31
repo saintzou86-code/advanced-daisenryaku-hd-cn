@@ -132,6 +132,14 @@ def main():
         log = (user / "run.log").read_text(encoding="utf-8", errors="replace")
         assert (user / "ad-tr.md").stat().st_size == 0x300000 and "[DONE] 120 frames" in log and "Language: zh" in log, log[-2000:]
         print("right ROM: patched, the game ran, run.log written ok")
+        # an update: the data folder holds an older version's ROM and a save; no question, the ROM is made anew
+        rom, slot = user / "ad-tr.md", user / "ad-tr.srm"
+        new, save = rom.read_bytes(), slot.read_bytes() if slot.exists() else None
+        rom.write_bytes(new[:0x15AD8A] + bytes(256) + new[0x15AD8A + 256:])
+        done = run(exe, "--max-frames", 60, env=env)
+        assert not done.returncode and b"ROM prepared" in done.stdout and rom.read_bytes() == new, done.stdout[-1500:]
+        assert save is None or slot.read_bytes() == save, "the save changed"
+        print("update: the ROM of an older version is made anew without a question ok")
     print("OK")
 
 

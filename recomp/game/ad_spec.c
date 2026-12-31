@@ -62,8 +62,10 @@ static jmp_buf s_soft_reset_jmp;
 static void   *s_entry_tail_frame;
 static int     s_soft_reset_armed;
 static int     s_soft_reset_pending;
+static int     s_editor_campaign;    /* $CC38 is 1 for one test */
 static uint32_t s_restart_pc;         /* target of a stack-reset jump (longjmp value 2) */
 
+void glue_floor_reset(void);           /* recomp/patches/0027 */
 static void ad_run_from(uint32_t start)
 {
     volatile uint32_t pc = start;
@@ -93,6 +95,7 @@ static void ad_run_from(uint32_t start)
         }
     }
     s_soft_reset_armed = 1;
+    glue_floor_reset();                  /* the interpreter may have been left by the longjmp (the map editor runs in it) */
     recomp_call_addr(pc);
 }
 static void ad_call_entry_point(void) { ad_run_from(AD_ENTRY_PC); }
@@ -936,6 +939,13 @@ static int ad_instruction_hook(uint32_t pc)
             s_restart_pc = AD_MAP_START_PC;
             longjmp(s_soft_reset_jmp, 2);
         }
+        return 0;
+    /* "Who plays" ($012064) is closed in the campaign, but not in the map editor: with a campaign's save loaded there it opens too. */
+    case 0x01206Cu:                          /* tst.b $CC38 / beq: not in the campaign */
+        if (g_ram[AD_RAM_MAP_MODE] && !g_ram[0xCC38]) { g_ram[0xCC38] = 1; s_editor_campaign = 1; }
+        return 0;
+    case 0x012074u:
+        if (s_editor_campaign) { g_ram[0xCC38] = 0; s_editor_campaign = 0; }
         return 0;
     case AD_SITE_WAIT_VBLANK:
         if (s_soft_reset_pending && s_soft_reset_armed) {

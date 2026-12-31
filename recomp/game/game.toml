@@ -222,6 +222,15 @@ kind = "game_hook"
 addr = 0x006850
 kind = "game_hook"
 
+# "Who plays" in the map editor with a campaign's save (ad_spec.c): the test of $CC38 and the place behind it.
+[[widescreen_site]]
+addr = 0x01206C
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x012074
+kind = "game_hook"
+
 # "Restart" in the Record menu and the map-start snapshot (ad_restart.c, docs/notes/campaign.md).
 # $0085D4: a map starts. $0117AA: Record menu (row text). $011860 / $01186C / $011876 / $01189E:
 # the "Give up" handler, its dialog and Exec. $011AE6 / $011BB0: Save (slot, done).
