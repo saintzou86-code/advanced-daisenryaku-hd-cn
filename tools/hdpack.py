@@ -44,7 +44,7 @@ FONT8_SKIP = set("―’")
 # pixel "Ⅳ" of "PzKwⅣF2" and the stacked "㎜" sat below the baseline of the letters around them).
 SYMBOLS = set("ⅡⅢⅣⅥⅦⅧⅨ㎜㎏")
 # Rows the port adds to the game's menus (recomp/game/ad_extra.c), two cells each; the program carries the 1x glyphs.
-WORDS = "格纳出击载具上车下车配炮"
+WORDS = "格纳出击载具上车下车配炮火炮全部"
 WORDS_H = os.path.join(ROOT, "recomp", "game", "ad_words.h")
 
 

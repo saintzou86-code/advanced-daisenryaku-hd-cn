@@ -79,6 +79,34 @@ def ring():
         print("ring:", label, "- supplied" if supplied else "- nothing", "ok")
 
 
+def empty():
+    """The turn ends with no fuel left: beside a friendly airfield an aircraft stays, elsewhere it crashes."""
+    from test_hangar import END_TURN
+    plane = next(u for u in battle.catalog() if "Bf109E" in u.label)
+    for label, features, owner, stays in (("switch off", "", 0, False), ("own", "ring", 0, True), ("allied", "ring", 2, True),
+                                          ("enemy", "ring", 6, False), ("none", "ring", None, False)):
+        for n in range(6 if label == "own" else 1):
+            with session(start="3", env={"AD_FEATURES": features}) as g:
+                addr, old = next(u for u in own_units(g) if u[1][0] < 0xFE)
+                y, x = old[0] & 63, old[1]
+                for dy in range(-2, 3):
+                    for dx in range(-2, 3):
+                        h.write(g, TERRAIN + 64 * (y + dy) + x + dx, bytes([PLAIN]))
+                dx, dy = (ODD if y & 1 else EVEN)[n]
+                if owner is not None:
+                    h.write(g, TERRAIN + 64 * (y + dy) + x + dx, bytes([AIRFIELD + owner]))
+                h.write(g, addr + 2, plane.record[:2] + bytes([old[4] & 0x70 | 6, 0]))
+                g.press("START", after=90)
+                pick(g, END_TURN, 60)
+                end = g.frame() + 6000
+                while g.mem(0xFFCC17, 1) == b"\0":                  # the next army's turn
+                    assert g.frame() < end, "the turn never ended"
+                    g.press("A", after=10)
+                now = g.mem(addr, 24)
+                assert (now[0] < 0xFE) == stays, (label, n, now.hex())
+        print("no fuel at the end of the turn:", label, "- stays" if stays else "- crashes", "ok")
+
+
 def march():
     for choice in ("march", "cancel"):
         with session(start="0") as g:
@@ -400,6 +428,6 @@ def settings():
 
 if __name__ == "__main__":
     import sys
-    for name in sys.argv[1:] or ("cursor", "march", "ring", "supply", "shop", "evolve", "mobile", "settings"):
+    for name in sys.argv[1:] or ("cursor", "march", "ring", "empty", "supply", "shop", "evolve", "mobile", "settings"):
         globals()[name]()
     print("OK")

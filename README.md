@@ -62,6 +62,7 @@
 | 步兵配反坦克炮 | 关 | 步兵可以多带一门牵引反坦克炮 |
 | 进化后保留经验 | 关 | 步兵保留 200，其他单位 150（原版清零） |
 | 自走炮移动后攻击 | 关 | 坦克歼击车移动后也能攻击，先手降低 |
+| 侦察单位分段移动 | 关 | 装甲车和侦察 5 以上的飞机可以分几次移动，用完移动力为止 |
 
 全部关闭就是原版规则。
 
@@ -70,7 +71,7 @@
 需要 64 位 Windows 10（1903 或更高版本）或 Windows 11。目前只提供 Windows 版。
 
 1. 从[本仓库的 Releases](https://github.com/saintzou86-code/advanced-daisenryaku-hd-cn/releases)下载
-   `AD-HD-CN-v0.9.3.2-windows-x64.zip`，解压到任意文件夹。
+   `AD-HD-CN-v0.9.4-windows-x64.zip`，解压到任意文件夹。
 2. 准备日版 Rev A 的 ROM：1,048,576 字节，CRC32 `E0D5E18A`，未压缩的 `.md` 或 `.bin`。
 3. 启动 `Advanced Daisenryaku HD CN.exe`，选择 ROM。只问一次；补丁打在副本上，不修改你的文件。
 

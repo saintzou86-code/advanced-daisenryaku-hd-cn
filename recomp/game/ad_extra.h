@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 
-enum { AD_EXTRA_RING, AD_EXTRA_HANGAR, AD_EXTRA_SUPPLY, AD_EXTRA_LIMIT, AD_EXTRA_SHOP, AD_EXTRA_VEHICLE, AD_EXTRA_EVOLVE, AD_EXTRA_GUN, AD_EXTRA_MOBILE, AD_EXTRA_REWARD, AD_EXTRA_AIRZOC, AD_EXTRAS };
+enum { AD_EXTRA_RING, AD_EXTRA_HANGAR, AD_EXTRA_SUPPLY, AD_EXTRA_LIMIT, AD_EXTRA_SHOP, AD_EXTRA_VEHICLE, AD_EXTRA_EVOLVE, AD_EXTRA_GUN, AD_EXTRA_MOBILE, AD_EXTRA_REWARD, AD_EXTRA_AIRZOC, AD_EXTRA_SCOUT, AD_EXTRAS };
 int  ad_vehicle_partner(const uint8_t *unit);   /* on foot: its vehicle's type, riding: the unit's own type; 0 = none */
 int  ad_unit_gun(const uint8_t *unit);          /* type of the anti-tank gun an infantry unit owns, 0 = none */
 int  ad_gun_shown(int defender);                /* the battle on screen: the side fights with this gun, 0 = as itself */

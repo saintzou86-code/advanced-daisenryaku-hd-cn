@@ -732,13 +732,15 @@ static int ad_instruction_hook(uint32_t pc)
         s_cursor_age = 0;
         return 0;
     /* Rules of the port (ad_extra.c, docs/notes/controls.md) */
-    case 0x00A8A0u: case 0x00E700u:
+    case 0x00A8A0u: case 0x00E700u: case 0x008AD2u:
+    case 0x00AB12u: case 0x00ABB8u: case 0x00C6ACu: case 0x00C718u: case 0x00C8E2u: case 0x00C9C2u: case 0x00C9E0u:
+    case 0x008A7Au: case 0x008A84u: case 0x00EA12u: case 0x011782u:
     case 0x006088u: case 0x0060EAu: case 0x00A7E8u: case 0x00A7FCu: case 0x00B616u: case 0x01051Eu: case 0x0105FCu: case 0x010964u:
     case 0x00F73Au: case 0x00F75Au: case 0x010502u: case 0x00B712u:
     case 0x0093FCu: case 0x008674u: case 0x0125EEu: case 0x006988u: case 0x00FA14u:
     case 0x00FC78u: case 0x00E50Eu: case 0x00E904u: case 0x019564u: case 0x006930u: case 0x00A90Eu: case 0x00A922u:
     case 0x00F06Eu: case 0x00E4DCu: case 0x0193F0u: case 0x00A8F2u: case 0x00D758u:
-    case 0x00C6B0u: case 0x00C7B4u: case 0x00D212u: case 0x00D42Au: case 0x00D996u: case 0x00DD84u:
+    case 0x00C17Eu: case 0x00C6B0u: case 0x00C7B4u: case 0x00D212u: case 0x00D42Au: case 0x00D996u: case 0x00DD84u:
     case 0x00DE40u: case 0x00E12Eu: case 0x00E240u: case 0x00E3C2u: case 0x00ED82u: case 0x014E5Cu:
     case 0x019752u: case 0x00AD6Eu:
         return ad_extra_hook(pc);

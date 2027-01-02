@@ -327,10 +327,76 @@ kind = "game_hook"
 addr = 0x00FF32
 kind = "game_hook"
 
+# A unit with a vehicle or gun of its own is put ashore: D3 = its terrain in the cost table A5 (ad_extra.c).
+[[widescreen_site]]
+addr = 0x00C17E
+kind = "game_hook"
+
+# Scouts move in several steps (ad_extra.c).
+# range of a move, D6 = speed
+[[widescreen_site]]
+addr = 0x00AB12
+kind = "game_hook"
+
+# D6 = cost of the move
+[[widescreen_site]]
+addr = 0x00ABB8
+kind = "game_hook"
+
+# "wait" after a move
+[[widescreen_site]]
+addr = 0x00C6AC
+kind = "game_hook"
+
+# the unit is marked as done
+[[widescreen_site]]
+addr = 0x00C718
+kind = "game_hook"
+
+# movement in the panel, D1 = speed
+[[widescreen_site]]
+addr = 0x00C8E2
+kind = "game_hook"
+
+# least fuel of an aircraft
+[[widescreen_site]]
+addr = 0x00C9C2
+kind = "game_hook"
+
+# the same, D5 = least fuel
+[[widescreen_site]]
+addr = 0x00C9E0
+kind = "game_hook"
+
+# end of the turn: D6 = fuel of an aircraft that has not acted
+[[widescreen_site]]
+addr = 0x008A7A
+kind = "game_hook"
+
+# end of the turn, every unit A6
+[[widescreen_site]]
+addr = 0x008A84
+kind = "game_hook"
+
+# merger: D5 = least fuel of the partner
+[[widescreen_site]]
+addr = 0x00EA12
+kind = "game_hook"
+
+# range of a march, D6 = speed
+[[widescreen_site]]
+addr = 0x011782
+kind = "game_hook"
+
 # Rules of the port (ad_extra.c, docs/notes/controls.md). $00E700: may the place supply this aircraft?
+# $008AD2: does this aircraft without fuel stand on an airfield at the end of the turn?
 # $00A8A0: A on the map while a destination is chosen.
 [[widescreen_site]]
 addr = 0x00E700
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x008AD2
 kind = "game_hook"
 
 [[widescreen_site]]

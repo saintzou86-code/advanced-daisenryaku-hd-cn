@@ -499,6 +499,8 @@ static const char *v_reward(void) { return on_off(ad_extra_on(AD_EXTRA_REWARD));
 static void        d_reward(int d) { (void)d; ad_extra_set(AD_EXTRA_REWARD, !ad_extra_on(AD_EXTRA_REWARD)); }
 static const char *v_airzoc(void) { return on_off(ad_extra_on(AD_EXTRA_AIRZOC)); }
 static void        d_airzoc(int d) { (void)d; ad_extra_set(AD_EXTRA_AIRZOC, !ad_extra_on(AD_EXTRA_AIRZOC)); }
+static const char *v_scout(void) { return on_off(ad_extra_on(AD_EXTRA_SCOUT)); }
+static void        d_scout(int d) { (void)d; ad_extra_set(AD_EXTRA_SCOUT, !ad_extra_on(AD_EXTRA_SCOUT)); }
 static const struct { const char *label; const char *(*value)(void); void (*step)(int); const Slider *bar; } s_feature[] = {
     { "高清画面", v_art, d_art, NULL },
     { "地图大小", v_zoom, d_zoom, NULL },
@@ -522,6 +524,7 @@ static const struct { const char *label; const char *(*value)(void); void (*step
     { "步兵配反坦克炮", v_gun, d_gun, NULL },
     { "进化后保留经验", v_evolve, d_evolve, NULL },
     { "自走炮移动后攻击", v_mobile, d_mobile, NULL },
+    { "侦察单位分段移动", v_scout, d_scout, NULL },
     { "战役过关奖励", v_reward, d_reward, NULL },
     { "飞机不阻挡地面部队", v_airzoc, d_airzoc, NULL },
 };

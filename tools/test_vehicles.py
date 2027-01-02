@@ -255,6 +255,144 @@ def terrain():
     march()
 
 
+LANDING_SHIP, PORT, UNLOAD, DISBAND, EXEC = 677, 0x24, 0x00C062, 0x00E7E8, 0x00E81C
+ITS_GUN, ALL = 0x2FFE60, 0x2FFE70
+
+
+def ship():
+    """Who owns a vehicle or a gun goes aboard a landing ship as one unit, and ashore where all of it can stand."""
+    with session(start="5", env={"AD_FEATURES": "vehicle,gun"}) as g:
+        at, units = place(g), own_units(g)
+        addr = first(g)[0]
+        other = [a for a, u in units if a != addr][:3]
+        base = units[0][0]
+        beside, shore = (at[0] + 1, at[1]), (at[0] + 2, at[1])
+        for a, u in units:
+            if a != addr and abs(u[1] - at[0]) < 5 and abs(u[0] - at[1]) < 5:
+                h.write(g, a, b"\xff")
+        for x in range(at[0] - 2, at[0] + 4):
+            for y in range(at[1] - 2, at[1] + 3):
+                ground(g, (x, y), PLAIN)
+        ground(g, beside, PORT)
+        rough = next(t for t in range(0x45) if cost(MAN, t) < 4 and cost(OPEL, t) == 255 and cost(576, t) == 255)
+        vessel = other[0]
+        cases = (("infantry with a vehicle", MAN, 1), ("infantry with a gun", MAN, 0x20), ("infantry with both", MAN, 0x21),
+                 ("infantry in its vehicle", OPEL, 0x81), ("a gun with a vehicle", GUN, 1), ("infantry with nothing", MAN, 0))
+        for label, kind, mark in cases:
+            unit = record(at, kind, fuel=30, ammo=ammo_of(kind))[:23] + bytes([mark])
+            h.write(g, addr, unit)
+            h.write(g, vessel, record(beside, LANDING_SHIP, fuel=90, ammo=bytes(4)))
+            ground(g, shore, rough)
+            menu(g, at)
+            pick(g, MOVE, 150)
+            go(g, *beside)
+            g.press("A", after=300)
+            assert LOAD in [r[1] for r in rows(g)], (label, [hex(r[1]) for r in rows(g)])
+            pick(g, LOAD, 250)
+            now, by = g.mem(addr, 24), g.mem(vessel, 24)
+            held = [b for b in by[10:14] if not b & 0x80]
+            assert now[4] & 0x10 and held == [(addr - base) // 24] and by[4] & 0x20, (label, now.hex(), by.hex())
+            assert now[2:4] == unit[2:4] and now[10:14] == unit[10:14] and now[23] == mark, (label, now.hex())
+            ready(g, vessel)
+            for land in (False, True):
+                if land:
+                    ground(g, shore, PLAIN)
+                elif not mark:
+                    continue
+                menu(g, beside)
+                shot(g, f"ship-{kind}-{mark:02x}")
+                pick(g, UNLOAD, 150)
+                g.press("A", after=100)
+                for _ in range(8):
+                    if g.cursor() == shore:
+                        break
+                    g.press("RIGHT", after=60)
+                assert g.cursor() == shore, g.cursor()
+                g.press("A", after=250)
+                now = g.mem(addr, 24)
+                assert bool(now[4] & 0x10) != land, (label, land, now.hex())
+                g.wait(150)                     # the game's message
+                for _ in range(4):              # out of the choice of the hex and the list of passengers, to the menu
+                    if land or opened(g):
+                        break
+                    g.press("B", after=110)
+                close(g)
+                if not land:
+                    ready(g, vessel)
+            assert now[1::-1] == bytes(shore) and now[2:4] == unit[2:4] and now[10:14] == unit[10:14] and now[23] == mark, (label, now.hex())
+            print("ship:", label, "- aboard in one place, ashore, not on ground it cannot enter ok" if mark else "- aboard and ashore ok")
+            h.write(g, addr, b"\xff")
+        # three of them fill it
+        for n, a in enumerate((addr, *other[1:])):
+            h.write(g, a, record(beside, MAN, flags=0x10)[:23] + b"\x01")
+        cargo = bytes((a - base) // 24 for a in (addr, *other[1:])) + b"\xff"
+        h.write(g, vessel, record(beside, LANDING_SHIP, fuel=90, ammo=bytes(4), flags=0x20, cargo=cargo))
+        last = next(a for a, u in own_units(g) if a not in (addr, *other) and a != base)
+        h.write(g, last, owner(at, fuel=30))
+        menu(g, at)
+        pick(g, MOVE, 150)
+        assert not g.mem(0xFF7000 + 64 * beside[1] + beside[0], 1)[0] & 2, "a fourth one"
+        print("ship: three fill it ok")
+
+
+def disband():
+    """"Disband" asks what: the vehicle, the gun or all."""
+    with session(start="5", env={"AD_FEATURES": "vehicle,gun"}) as g:
+        at, addr = place(g), first(g)[0]
+        ground(g, at, PLAIN)
+        foot = lambda mark: record(at, MAN, fuel=30, ammo=(3, 3, 9 if mark & 0x70 else 0, 0))[:23] + bytes([mark])
+        cases = ((foot(0x21), BUY, 0x20), (foot(0x21), ITS_GUN, 0x01), (foot(0x01), BUY, 0), (foot(0x20), ITS_GUN, 0), (owner(at, GUN, fuel=30), BUY, 0))
+        for unit, what, left in cases:
+            for sure in (False, True):
+                close(g)
+                h.write(g, addr, unit)
+                menu(g, at)
+                pick(g, DISBAND, 120)
+                got = [r[1] for r in rows(g)]
+                assert got == [t for t, has in ((BUY, unit[23] & 15), (ITS_GUN, unit[23] & 0x70), (ALL, 1)) if has], [hex(t) for t in got]
+                shot(g, f"disband-{unit[23]:02x}")
+                pick(g, what, 120)
+                shot(g, f"disband-sure-{unit[23]:02x}")
+                if not sure:
+                    g.press("B", after=120)
+                    assert g.mem(addr, 24) == unit and MOVE in [r[1] for r in rows(g)]
+                    continue
+                pick(g, EXEC, 200)
+                now = g.mem(addr, 24)
+                assert now[23] == left and not now[4] & 0x80 and now[2:4] == unit[2:4] and now[5] == unit[5], now.hex()
+                if what == ITS_GUN:
+                    assert now[8] == 0, now.hex()
+                assert opened(g) and MOVE in [r[1] for r in rows(g)], "its menu is open again"
+            print(f"disband: {number(unit)} {unit[23]:02X} without", "its vehicle" if what == BUY else "its gun", f"- {left:02X} ok")
+        close(g)
+        h.write(g, addr, foot(0x21))
+        menu(g, at)
+        pick(g, MOUNT, 220)
+        riding = g.mem(addr, 24)
+        assert number(riding) == OPEL
+        for what, kind, mark in ((ITS_GUN, OPEL, riding[23]), (BUY, MAN, 0)):
+            ready(g, addr)
+            menu(g, at)
+            pick(g, DISBAND, 120)
+            pick(g, what, 120)
+            pick(g, EXEC, 220)
+            now = g.mem(addr, 24)
+            assert number(now) == kind and now[23] == mark and bool(now[4] & 0x80) == (what == BUY), now.hex()
+            close(g)
+        assert now[5] == 30 and now[6] == 3 and now[8] == 0, now.hex()
+        print("disband: the gun while riding, then the vehicle ok")
+        for unit in (foot(0x21), foot(0)):
+            h.write(g, addr, unit)
+            menu(g, at)
+            pick(g, DISBAND, 120)
+            if unit[23]:
+                pick(g, ALL, 120)
+            pick(g, EXEC, 220)
+            assert g.mem(addr, 1) == b"\xff"
+            close(g)
+        print("disband: all, and a unit with nothing of its own, as before ok")
+
+
 def march():
     """The automation's march (map menu, F3, Y on the pad) finds the one gap in a wall that only men can pass."""
     import tempfile
@@ -350,7 +488,7 @@ def fight():
             print("fight:", "riding - the truck" if rides else "on foot - the men", "in the picture, strength", now[4] & 15 if now[0] != 0xFF else 0, "left ok")
 
 
-TESTS = {t.__name__: t for t in (buy, ride, limits, terrain, keep, fight)}
+TESTS = {t.__name__: t for t in (buy, ride, limits, terrain, ship, disband, keep, fight)}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

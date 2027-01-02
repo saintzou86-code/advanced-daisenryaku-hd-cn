@@ -8,9 +8,10 @@
  *   shop            all developed transports and towed anti-tank guns are on sale (Esc menu, default off)
  *   vehicle         infantry and towed guns own a vehicle and turn into it (Esc menu, default off)
  *   reward          a captured unit for a campaign map won (Esc menu, default on)
+ *   scout           armoured cars and scouting aircraft move in several steps (Esc menu, default off)
  *   airzoc          aircraft do not stop units on the ground and at sea (Esc menu, default on)
  *
- * AD_FEATURES=ring,hangar,limit,shop,vehicle sets the switches for one launch (tests).
+ * AD_FEATURES=ring,hangar,limit,shop,vehicle,scout sets the switches for one launch (tests).
  */
 #include "ad_extra.h"
 #include "ad_menu.h"
@@ -42,12 +43,12 @@ void ad_port_store(const char *key, const char *value);
 static const char *const s_name[AD_EXTRAS] = { [AD_EXTRA_RING] = "ring", [AD_EXTRA_HANGAR] = "hangar", [AD_EXTRA_SUPPLY] = "supply",
                                                [AD_EXTRA_LIMIT] = "limit", [AD_EXTRA_SHOP] = "shop", [AD_EXTRA_VEHICLE] = "vehicle",
                                                [AD_EXTRA_EVOLVE] = "evolve", [AD_EXTRA_GUN] = "gun", [AD_EXTRA_MOBILE] = "mobile", [AD_EXTRA_REWARD] = "reward",
-                                               [AD_EXTRA_AIRZOC] = "airzoc" };
+                                               [AD_EXTRA_AIRZOC] = "airzoc", [AD_EXTRA_SCOUT] = "scout" };
 static const char *const s_key[AD_EXTRAS] = { [AD_EXTRA_RING] = "airfield_ring", [AD_EXTRA_HANGAR] = "hangar", [AD_EXTRA_SUPPLY] = "turn_supply",
                                               [AD_EXTRA_LIMIT] = "limit_field_only", [AD_EXTRA_SHOP] = "all_transports",
                                               [AD_EXTRA_VEHICLE] = "unit_vehicles", [AD_EXTRA_EVOLVE] = "evolve_keeps_experience",
                                               [AD_EXTRA_GUN] = "infantry_guns", [AD_EXTRA_MOBILE] = "destroyers_fire_after_moving",
-                                              [AD_EXTRA_REWARD] = "campaign_rewards", [AD_EXTRA_AIRZOC] = "air_no_zoc" };
+                                              [AD_EXTRA_REWARD] = "campaign_rewards", [AD_EXTRA_AIRZOC] = "air_no_zoc", [AD_EXTRA_SCOUT] = "scouts_move_on" };
 static int s_on[AD_EXTRAS];
 
 int ad_extra_on(int which)
@@ -112,6 +113,20 @@ static int friendly_airfield(int x, int y)
     return owner >= 0 && owner < 8 && ad_extra_friend(g_ram[R_ARMY], owner);
 }
 
+static int near_airfield(int x, int y)
+{
+    int nx, ny, near = friendly_airfield(x, y);
+    for (int n = 0; n < 6 && !near; n++) near = neighbour(x, y, n, &nx, &ny) && friendly_airfield(nx, ny);
+    return near;
+}
+
+/* $008AD2: the army's turn ends, D5 = terrain - army below the aircraft A6. Away from an airfield it crashes without fuel. */
+static void ring_lands(void)
+{
+    const uint8_t *u = &g_ram[g_cpu.A[6] & 0xFFFFu];
+    if (near_airfield(u[1] & 63, u[0] & 63)) g_cpu.D[5] = (g_cpu.D[5] & ~0xFFu) | T_AIRFIELD;
+}
+
 /* $00E700: may this aircraft be supplied by the place it is on? D0 = terrain - army, the unit's copy
  * at $FFD000. Weapon change, evolution and refit ask here too and keep their own rule. The answer 2
  * is the game's "fuel and ammunition, no repair". */
@@ -119,9 +134,7 @@ static int ring_supply(void)
 {
     uint32_t asks = stack_long(1);
     if ((g_cpu.D[0] & 0xFFu) == T_AIRFIELD || (asks != 0x00E39Eu && asks != 0x0115D8u && asks != 0x00E686u)) return 0;    /* the last: turn_supply */
-    int y = g_ram[0xD000] & 63, x = g_ram[0xD001] & 63, nx, ny, near = friendly_airfield(x, y);
-    for (int n = 0; n < 6 && !near; n++) near = neighbour(x, y, n, &nx, &ny) && friendly_airfield(nx, ny);
-    if (!near) return 0;
+    if (!near_airfield(g_ram[0xD001] & 63, g_ram[0xD000] & 63)) return 0;
     g_cpu.D[0] = 2;
     return 1;
 }
@@ -451,12 +464,13 @@ static void vehicle_replaced(void)
     for (int i = 0; i < 2; i++) if (own[i]) g_cpu.D[4] += (unsigned)g_rom[type_at(own[i]) + 14u] << 8 | g_rom[type_at(own[i]) + 15u];
 }
 
-static int passable(unsigned type, unsigned ground)     /* the cost table $0238FA of its way of moving, as $0198E4 */
+static unsigned hex_cost(unsigned type, unsigned ground)    /* the table $0238FA of its way of moving, as $0198E4; $FF = no entry */
 {
     unsigned season = g_ram[0xCDAB];
-    if ((ground & 0x80) || season > 5) return 0;
-    return g_rom[0x0238FAu + 60u * g_rom[type_at(type) + 13u] + g_rom[0x02AB3Au + 12u * ground + 2u * season]] != 0xFF;
+    if ((ground & 0x80) || season > 5) return 0xFF;
+    return g_rom[0x0238FAu + 60u * g_rom[type_at(type) + 13u] + g_rom[0x02AB3Au + 12u * ground + 2u * season]];
 }
+static int passable(unsigned type, unsigned ground) { return hex_cost(type, ground) != 0xFF; }
 static int may_stand(unsigned type, const uint8_t *u) { return passable(type, g_ram[R_TERRAIN + 64u * (u[0] & 63u) + (u[1] & 63u)]); }
 
 /* $0193F0: $FF6000 has the cost of every hex for the unit about to move. What it owns must get there too. */
@@ -473,7 +487,11 @@ static void owned_go_along(void)
 #define TEXT_MOUNT    0x2FFE30u
 #define TEXT_DISMOUNT 0x2FFE40u
 #define TEXT_GUN      0x2FFE50u
+#define TEXT_ITS_GUN  0x2FFE60u
+#define TEXT_ALL      0x2FFE70u
+#define TEXT_DISBAND  0x0EF297u
 #define ACT_MERGE  0x00E88Cu
+#define ACT_DISBAND 0x00E7E8u
 #define ACT_EVOLVE 0x00EEB8u
 #define ACT_REFIT  0x00F092u
 
@@ -562,11 +580,74 @@ static int vehicle_buy(void)
     return 1;
 }
 
+/* A menu of the port's words; 0 = taken back. */
+static uint32_t choose(const uint32_t *text, int n)
+{
+    for (int i = 0; i < n; i++) {               /* condition 0 = always, text, handler */
+        g_rom[TABLE + 10 * i] = g_rom[TABLE + 10 * i + 1] = 0;
+        rom32(TABLE + 10 * i + 2, text[i]);
+        rom32(TABLE + 10 * i + 6, text[i]);
+    }
+    g_rom[TABLE + 10 * n] = g_rom[TABLE + 10 * n + 1] = 0xFF;
+    g_cpu.A[0] = TABLE;
+    call(0x007C4Eu);
+    call(0x00A9C2u);                            /* frame and place of the unit's menu */
+    call(0x007D5Eu);
+    call(0x007D64u);
+    g_ram[0xD148] = 0;
+    return g_cpu.D[0] & 0xFFu ? g_cpu.A[0] & 0xFFFFFFu : 0;
+}
+/* "Disband" for a unit that owns a vehicle or a gun: which of them, or all? 0 = the game goes on with the whole unit,
+ * 1 = back to the unit's menu, 2 = it has got off its vehicle and has acted, as with "下车". */
+static int disband_part(uint8_t *u)
+{
+    uint32_t text[3];
+    int n = 0, rides = riding(u);
+    if (rides ? may_stand(foot_type(u[23] & 0x7Fu), u) : owns_vehicle(u)) { put_word(TEXT_VEHICLE, 2); text[n++] = TEXT_VEHICLE; }
+    if (ad_unit_gun(u)) { put_word(TEXT_ITS_GUN, 6); text[n++] = TEXT_ITS_GUN; }
+    if (!n) return 0;
+    put_word(TEXT_ALL, 7);
+    text[n++] = TEXT_ALL;
+    uint32_t which = choose(text, n);
+    if (which == TEXT_ALL) return 0;
+    if (!which) return 1;
+    g_cpu.A[0] = 0x00E806u;                     /* the game's "Cancel / Exec.", the part as its title */
+    g_cpu.A[1] = which;
+    call(0x00F78Eu);
+    g_ram[0xD148] = 0;
+    if (!(g_cpu.D[0] & 0xFFu) || (g_cpu.A[0] & 0xFFFFFFu) != 0x00E81Cu) return 1;
+    gun_clear();
+    if (which == TEXT_VEHICLE) {
+        if (rides) vehicle_dismount(u);
+        u[23] &= 0x70;
+        spare_set(u, V_FULL);
+        return rides ? 2 : 1;
+    }
+    if (rides) spare_set(u, spare_get(u) & 0x01FFFFFFu);        /* its rounds go when the unit gets off */
+    else {
+        unsigned load = u[16] >> 5 & 3u, slot = gun_slot(type_of(u), load);
+        u[23] &= 15;
+        u[6 + slot] = (uint8_t)least(u[6 + slot], ammo_max(type_of(u), slot, load));
+    }
+    return 1;
+}
+
 /* $00A7FC / $00A922: a row was chosen, A1 = its text. Buying goes on like the game's weapon change ($00E258): the unit
  * has not acted, and $00A638 opens its menu again, also when nothing was bought. */
 static int vehicle_chosen(void)
 {
     uint32_t text = g_cpu.A[1] & 0xFFFFFFu;
+    if (text == TEXT_DISBAND && (g_cpu.A[0] & 0xFFFFFFu) == ACT_DISBAND && rw(R_UNIT_PTR) == 0xFFFF && AD_ROM_SIZE >= 0x300000u) {
+        unsigned at = rw(R_UNIT_PTR + 2);
+        int done = disband_part(&g_ram[at]);
+        put16(R_UNIT_PTR, 0xFFFF); put16(R_UNIT_PTR + 2, at);
+        g_cpu.A[0] = done ? 0x00A638u : ACT_DISBAND;
+        g_cpu.A[1] = text;
+        if (done) call(0x00CA90u);              /* type and working copy of the unit */
+        g_cpu.A[0] = done ? 0x00A638u : ACT_DISBAND;
+        if (done == 2) call(0x00C6B0u);
+        return done == 2;
+    }
     if (text != TEXT_VEHICLE && text != TEXT_GUN && text != TEXT_MOUNT && text != TEXT_DISMOUNT) return 0;
     unsigned at = rw(R_UNIT_PTR + 2);
     uint8_t *u = &g_ram[at];
@@ -608,19 +689,87 @@ static void vehicle_no_merge(void)
     }
     if (n != count) put16(R_CHOICE, n);
 }
-/* $019564: may A6 take the unit aboard? Not a vehicle in use, and nobody who has a vehicle or gun of its own. */
+/* $019564: may A6 take the unit aboard? Not a vehicle in use; who has a vehicle or gun of its own only goes aboard a landing ship,
+ * as one unit. */
+#define C_LANDING_SHIP 39
 static int vehicle_taken(void)
 {
-    const uint8_t *u = acting();
-    if (!riding(&g_ram[g_cpu.A[6] & 0xFFFFu]) && !(u && (ad_vehicle_partner(u) || ad_unit_gun(u)))) return 0;
+    const uint8_t *u = acting(), *by = &g_ram[g_cpu.A[6] & 0xFFFFu];
+    if (!riding(by) && !(u && (ad_vehicle_partner(u) || ad_unit_gun(u)) && g_rom[type_at(type_of(by)) + 22u] != C_LANDING_SHIP)) return 0;
     g_cpu.SR |= 1u;                             /* the caller's bhi = there is room */
     return 1;
+}
+/* ==== scouts move on ====
+ * Armoured cars and the aircraft that see far may move again in the same turn with the movement they have left. +$17, which
+ * only infantry, towed guns and vehicles use otherwise, is the movement spent this turn. "Wait" with some left does not end
+ * the unit's turn; whatever else ends it does. In an enemy's zone of control the march is over, as without the switch: the
+ * game lets a unit leave such a hex freely at the start of a move. */
+#define C_ARMOURED_CAR 13
+#define ACT_SUPPLY 0x00E38Cu
+#define ACT_ARM    0x00E110u
+
+static unsigned s_step;                         /* cost of the move that waits for its command */
+static int s_goes_on;
+
+static int is_scout(const uint8_t *u)
+{
+    uint32_t t = type_at(type_of(u));
+    return type_of(u) < UNIT_TYPES && (g_rom[t + 22u] == C_ARMOURED_CAR || ((g_rom[t + 24u] & 3u) == 2 && g_rom[t + 18u] >> 4 >= 5));
+}
+static unsigned scout_spent(const uint8_t *u) { return u && is_scout(u) ? u[23] : 0; }     /* also with the switch off */
+static void scout_less(unsigned reg, const uint8_t *u)      /* register - what has been spent, not below 0 */
+{
+    unsigned v = g_cpu.D[reg] & 0xFFu, n = scout_spent(u);
+    g_cpu.D[reg] = (g_cpu.D[reg] & ~0xFFu) | (v > n ? v - n : 0);
+}
+static void scout_rows(void)                    /* $00A7E8: who has moved gets what the menu after moving has, and "move" */
+{
+    if (!scout_spent(acting())) return;
+    unsigned rows = g_cpu.D[0] & 0xFFu, n = 0;
+    for (unsigned i = 0; i < rows; i++) {
+        unsigned r = R_LIST + 14 * i, to = R_LIST + 14 * n;
+        uint32_t act = (uint32_t)rw(r + 10) << 16 | rw(r + 12);
+        if (act == ACT_SUPPLY || act == ACT_ARM || act == ACT_EVOLVE || act == ACT_REFIT) continue;
+        if (n != i) memmove(&g_ram[to], &g_ram[r], 14);
+        put16(to, 3 * n++);
+    }
+    put16(R_LIST + 14 * n, 0xFFFF); put16(R_LIST + 14 * n + 2, 0xFFFF);
+    g_cpu.D[0] = (g_cpu.D[0] & ~0xFFu) | n;
+}
+static void scout_waits(void)                   /* $00C6AC: "wait" after a move */
+{
+    uint8_t *u = acting();
+    s_goes_on = 0;
+    if (!u || !ad_extra_on(AD_EXTRA_SCOUT) || g_ram[0xCDD2] || !g_ram[R_ORDER] || !is_scout(u)) return;
+    unsigned spent = u[23] + s_step;
+    u[23] = (uint8_t)least(spent, 99);
+    unsigned speed = g_rom[type_at(type_of(u)) + 8u], left = spent < speed ? least(speed - spent, u[5]) : 0;
+    int x = u[1] & 63, y = u[0] & 63, nx, ny;
+    if (g_ram[R_REACH + 64 * y + x] & 0x88) return;
+    for (int n = 0; n < 6; n++)                 /* enough for one more hex? */
+        if (neighbour(x, y, n, &nx, &ny) && hex_cost(type_of(u), g_ram[R_TERRAIN + 64 * ny + nx]) <= left) s_goes_on = left > 0;
+}
+static void scout_goes_on(void)                 /* $00C718: the game has marked the unit as done */
+{
+    uint8_t *u = acting();
+    if (s_goes_on && u) u[4] = (uint8_t)((u[4] & 0x7F) | 0x40);         /* but it does not get supplies any more */
+    s_goes_on = 0;
+}
+
+/* $00C17E: $FFCD42 is put ashore at D1, D2; the game asks whether its cost there, (A5 + D3), is $FF. What it owns has to land too. */
+static void owned_land(void)
+{
+    const uint8_t *u = &g_ram[rw(0xCD44)];
+    unsigned ground = g_ram[R_TERRAIN + 64u * (g_cpu.D[2] & 63u) + (g_cpu.D[1] & 63u)], own[2] = { (unsigned)ad_vehicle_partner(u), (unsigned)ad_unit_gun(u) };
+    for (int i = 0; i < 2; i++) if (own[i] && !passable(own[i], ground))
+        for (unsigned k = 0; k < 60; k++) if (g_rom[(g_cpu.A[5] & 0xFFFFFFu) + k] == 0xFF) { g_cpu.D[3] = k; return; }
 }
 /* $006930: map change, A6 = a unit about to be stored. */
 static void vehicle_store(void)
 {
     uint8_t *u = &g_ram[g_cpu.A[6] & 0xFFFFu];
     if (riding(u)) vehicle_dismount(u);
+    if (is_scout(u)) u[23] = 0;
 }
 static void vehicle_forget(unsigned u, unsigned n, int all)    /* +$17 of free records, before they are used again */
 {
@@ -755,7 +904,7 @@ static int hangar_store(void)
     if ((g_cpu.A[1] & 0xFFFFFFu) != TEXT_STORE) return 0;
     uint8_t *u = &g_ram[rw(R_UNIT_PTR + 2)];
     int n = store_count(), moved = g_ram[R_ORDER];
-    if (moved) call(0x00C9C2u);                 /* the least fuel of an aircraft that has flown, as with "wait" */
+    if (moved || scout_spent(u)) call(0x00C9C2u);   /* the least fuel of an aircraft that has flown, as with "wait" */
     if (riding(u)) vehicle_dismount(u);
     if (n < STORE_MAX) {
         if (!n) store_close(0);
@@ -1156,7 +1305,23 @@ int ad_extra_hook(uint32_t pc)
         return 0;
     case 0x00B712u: if (ad_extra_on(AD_EXTRA_REWARD)) reward_give(); return 0;
     case 0x00E700u: return ad_extra_on(AD_EXTRA_RING) && ring_supply();
+    case 0x008AD2u: if (ad_extra_on(AD_EXTRA_RING)) ring_lands(); return 0;
     case 0x00A8A0u: return quick_march();
+    case 0x00AB12u: scout_less(6, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;      /* D6 = speed: where can it go */
+    case 0x011782u: scout_less(6, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;      /* the same for the march */
+    case 0x00C8E2u: scout_less(1, acting()); return 0;                          /* the panel's "movement" */
+    case 0x00ABB8u: s_step = g_cpu.D[6] & 0xFFu; return 0;
+    case 0x00C6ACu: scout_waits(); return 0;
+    case 0x00C9C2u: return s_goes_on;                                           /* an aircraft's least fuel: when it is done, or at the end of the turn */
+    case 0x00C9E0u: scout_less(5, acting()); return 0;
+    case 0x00C718u: scout_goes_on(); return 0;
+    case 0x00EA12u: scout_less(5, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;      /* a partner that has not acted */
+    case 0x008A7Au: scout_less(6, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;
+    case 0x008A84u: {                           /* the army's turn ends, A6 = each unit on the map */
+        uint8_t *u = &g_ram[g_cpu.A[6] & 0xFFFFu];
+        if (is_scout(u)) u[23] = 0;
+        return 0;
+    }
     case 0x00FA14u: gun_clear(); if (s_buyer) vehicle_shop(); else if (ad_extra_on(AD_EXTRA_SHOP)) shop_types(); return 0;
     case 0x00FC78u: return s_buyer && vehicle_buy();
     case 0x00C7B4u: case 0x00D212u: case 0x00E3C2u: gun_ready(acting()); return 0;
@@ -1182,6 +1347,7 @@ int ad_extra_hook(uint32_t pc)
     case 0x00F06Eu: evolve_experience(); return 0;
     case 0x00E904u: vehicle_no_merge(); return 0;
     case 0x019564u: return vehicle_taken();
+    case 0x00C17Eu: owned_land(); return 0;
     case 0x006930u: vehicle_store(); return 0;
     case 0x00A90Eu: vehicle_rows(1); if (ad_extra_on(AD_EXTRA_HANGAR)) hangar_row(); return 0;
     case 0x00A922u: return vehicle_chosen() || hangar_store();
@@ -1200,7 +1366,7 @@ int ad_extra_hook(uint32_t pc)
     default: break;
     }
     if (pc == 0x0125EEu) vehicle_forget(rw(rw(0xCC12) + 6), g_ram[rw(0xCC12) + 8], 0);
-    if (pc == 0x00A7E8u) vehicle_rows(0);
+    if (pc == 0x00A7E8u) { vehicle_rows(0); scout_rows(); }
     if (ad_extra_on(AD_EXTRA_LIMIT)) {
         if (pc == 0x0125EEu) limit_free();      /* the player's menus count the free records */
         if (pc == 0x006988u) limit_map_change();

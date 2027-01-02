@@ -47,13 +47,14 @@ changes places with the old one. Restart runs the soft reset `$000382`.
 
 ## Rules of the port (`recomp/game/ad_extra.c`)
 
-Switches in the Esc menu, kept in `ad-port.ini` (room for 64 settings, names up to 31 characters: `AD_PORT_KEYS` in `ad_lang.c`); `AD_FEATURES=ring,hangar,supply,limit,shop,vehicle,evolve,gun,mobile,reward,airzoc` sets them for one launch.
-Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.py`.
+Switches in the Esc menu, kept in `ad-port.ini` (room for 64 settings, names up to 31 characters: `AD_PORT_KEYS` in `ad_lang.c`); `AD_FEATURES=ring,hangar,supply,limit,shop,vehicle,evolve,gun,mobile,reward,airzoc,scout` sets them for one launch.
+Checked with `tools/test_extras.py`, `tools/test_hangar.py`, `tools/test_scouts.py` and `tools/test_zoc.py`.
 
 - **Airfield ring** (`airfield_ring`, default off), hook `$00E700`: an aircraft beside an airfield of its own
   army or an ally gets fuel and ammunition, no repair (result 2 of `$00E686`). Only for the callers "supply"
   (`$00E39E`) and "supply all" (`$0115D8`, also the computer's); weapon change, evolution and refit ask at the
-  same place and keep the game's rule.
+  same place and keep the game's rule. Hook `$008AD2` (end of the army's turn, `$00899A`): an aircraft without fuel does not crash
+  there either; the fuel for staying in the air (half the movement, `$008A72`) is still paid.
 - **Allies:** army record `$FFC800 + $20·n`, byte `+$B`: bit m set = army m is no enemy of n (own bit included).
 - **Supply at the start of the turn** (`turn_supply`, default off), hook `$008674` after a turn screen (`$0093FC`):
   the loop of the game's "supply all" (`$01159C`) for the player's army, without its tour of the map. Same
@@ -123,13 +124,26 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py` and `tools/test_zoc.
   - **Map icon** (`draw_group`): in front and largest is what the unit is at the moment. On foot the head-dress lower left
     (its weapon to the left of it), vehicle and gun behind it; riding the vehicle, the gun behind its rear, a small
     head-dress without weapon upper left. A vehicle nobody rides in has its normal icon.
-  - **Vehicle or gun of its own:** no other unit takes it aboard (`$019564`), and it only enters hexes that everything it
+  - **Getting rid of them:** "Disband" (`$00E7E8`) first asks a unit that owns something: "载具", "火炮" or "全部" (`disband_part`), then the game's
+    Cancel / Exec. Nothing is paid back. The unit has not acted, unless it gave up the vehicle it was riding (as "下车").
+  - **Vehicle or gun of its own:** only a landing ship (class 39) takes it aboard, as one unit of its present kind (`$019564`); it is put ashore where all
+    it owns can stand (`$00C17E`). It only enters hexes that everything it
     owns can enter (`$0193F0`, on foot as well as riding). The cost of a hex stays the one of its present form.
 - **Self-propelled guns after moving** (`destroyers_fire_after_moving`, default off), `tools/test_extras.py mobile`: the
   game takes the row "attack" from class 18 (assault guns, tank destroyers) after moving (`$00A8EC`). With the switch it
   stays. The initiative of an attack after moving is at most 1, that of the German infantry of 1939 (634), for them and
   for the near weapons of classes 21-23 and 25. Without moving and when attacked they keep their values. Weapons of range 2 and more stay refused after moving (`$00D436`), so
   21-23 have only those near weapons. Class 19 could always attack and is unchanged. The computer does not use it.
+- **Scouts move in several steps** (`scouts_move_on`, default off), `tools/test_scouts.py`: armoured cars (class 13) and aircraft whose
+  scouting value (type `+$12`, high four bits) is 5 or more (23 types: 84-90, 109-114, ...; the game has no class of reconnaissance aircraft).
+  - "Wait" after a move (`$00C6AC`) with movement and fuel left does not mark the unit as done (`$00C718`): it can be chosen again, also after
+    others have moved. Any other command ends its turn. `+$17` of the record, free for these types, is the movement spent; the range (`$00AB12`), the
+    march (`$011782`) and the panel (`$00C8E2`) subtract it. Cleared at the end of the turn (`$008A84`) and at a map change.
+  - **Zone of control:** the game frees the start hex of a move (`$01940A`), so a second move would slip through a front. A move that ends
+    in a zone (bits 3, 7 of `$FF7000`) ends the turn.
+  - **Fuel** is the cost of the way. The least fuel of an aircraft in one turn (half the movement) is counted once, for all steps together: when it is
+    done (`$00C9C2`, `$00C9E0`) or at the end of the turn (`$008A7A`, not on an airfield).
+  - Bit 6 is set after the first step and supply, arms, evolution and refit leave its menu: none of them is possible after a move in the game.
 - **Anti-tank guns of infantry** (`infantry_guns`, default off), `tools/test_guns.py`: infantry buys a towed anti-tank
   gun (class 29, developed, of its nation) where the hex produces ground units, row "配炮"; as with a vehicle, buying does not end its turn. Another
   type can be bought later and replaces it. Strength, experience and speed are the infantry's.
