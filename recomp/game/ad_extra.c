@@ -8,7 +8,7 @@
  *   shop            all developed transports and towed anti-tank guns are on sale (Esc menu, default off)
  *   vehicle         infantry and towed guns own a vehicle and turn into it (Esc menu, default off)
  *   reward          a captured unit for a campaign map won (Esc menu, default on)
- *   scout           armoured cars and scouting aircraft move in several steps (Esc menu, default off)
+ *   scout           armoured cars move in several steps (Esc menu, default off)
  *   airzoc          aircraft do not stop units on the ground and at sea (Esc menu, default on)
  *
  * AD_FEATURES=ring,hangar,limit,shop,vehicle,scout sets the switches for one launch (tests).
@@ -700,7 +700,7 @@ static int vehicle_taken(void)
     return 1;
 }
 /* ==== scouts move on ====
- * Armoured cars and the aircraft that see far may move again in the same turn with the movement they have left. +$17, which
+ * Armoured cars may move again in the same turn with the movement they have left. +$17, which
  * only infantry, towed guns and vehicles use otherwise, is the movement spent this turn. "Wait" with some left does not end
  * the unit's turn; whatever else ends it does. In an enemy's zone of control the march is over, as without the switch: the
  * game lets a unit leave such a hex freely at the start of a move. */
@@ -713,8 +713,7 @@ static int s_goes_on;
 
 static int is_scout(const uint8_t *u)
 {
-    uint32_t t = type_at(type_of(u));
-    return type_of(u) < UNIT_TYPES && (g_rom[t + 22u] == C_ARMOURED_CAR || ((g_rom[t + 24u] & 3u) == 2 && g_rom[t + 18u] >> 4 >= 5));
+    return type_of(u) < UNIT_TYPES && g_rom[type_at(type_of(u)) + 22u] == C_ARMOURED_CAR;
 }
 static unsigned scout_spent(const uint8_t *u) { return u && is_scout(u) ? u[23] : 0; }     /* also with the switch off */
 static void scout_less(unsigned reg, const uint8_t *u)      /* register - what has been spent, not below 0 */
@@ -904,7 +903,7 @@ static int hangar_store(void)
     if ((g_cpu.A[1] & 0xFFFFFFu) != TEXT_STORE) return 0;
     uint8_t *u = &g_ram[rw(R_UNIT_PTR + 2)];
     int n = store_count(), moved = g_ram[R_ORDER];
-    if (moved || scout_spent(u)) call(0x00C9C2u);   /* the least fuel of an aircraft that has flown, as with "wait" */
+    if (moved) call(0x00C9C2u);                 /* the least fuel of an aircraft that has flown, as with "wait" */
     if (riding(u)) vehicle_dismount(u);
     if (n < STORE_MAX) {
         if (!n) store_close(0);
@@ -1281,6 +1280,12 @@ static void turn_supply(void)
 }
 
 void ad_extra_auto(void) { s_auto = 1; }
+/* The loader fills the computer's records but for +$17, where units of the last map may have left something. */
+void ad_extra_map_start(void)
+{
+    for (unsigned a = R_ARMIES; a < R_ARMIES + 8 * 32u; a += 32) if (g_ram[a + 9] == 2) vehicle_forget(rw(a + 6), g_ram[a + 8], 1);
+}
+
 void ad_extra_map(void)
 {
     hangar_to_state();
@@ -1312,11 +1317,7 @@ int ad_extra_hook(uint32_t pc)
     case 0x00C8E2u: scout_less(1, acting()); return 0;                          /* the panel's "movement" */
     case 0x00ABB8u: s_step = g_cpu.D[6] & 0xFFu; return 0;
     case 0x00C6ACu: scout_waits(); return 0;
-    case 0x00C9C2u: return s_goes_on;                                           /* an aircraft's least fuel: when it is done, or at the end of the turn */
-    case 0x00C9E0u: scout_less(5, acting()); return 0;
     case 0x00C718u: scout_goes_on(); return 0;
-    case 0x00EA12u: scout_less(5, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;      /* a partner that has not acted */
-    case 0x008A7Au: scout_less(6, &g_ram[g_cpu.A[6] & 0xFFFFu]); return 0;
     case 0x008A84u: {                           /* the army's turn ends, A6 = each unit on the map */
         uint8_t *u = &g_ram[g_cpu.A[6] & 0xFFFFu];
         if (is_scout(u)) u[23] = 0;

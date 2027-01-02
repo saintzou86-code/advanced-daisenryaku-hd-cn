@@ -203,7 +203,7 @@ int ad_restart_hook(uint32_t pc)
 {
     switch (pc) {
     case 0x0085D4u:                    /* a map starts */
-        snapshot();
+        ad_extra_map_start(); snapshot();
         return 0;
     case 0x0117AAu: {                  /* Record menu: the third row's text */
         uint32_t text = available() ? label() : ROW_TEXT_ORIG;

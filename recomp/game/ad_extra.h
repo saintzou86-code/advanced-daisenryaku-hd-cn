@@ -11,6 +11,7 @@ int  ad_vehicle_partner(const uint8_t *unit);   /* on foot: its vehicle's type, 
 int  ad_unit_gun(const uint8_t *unit);          /* type of the anti-tank gun an infantry unit owns, 0 = none */
 int  ad_gun_shown(int defender);                /* the battle on screen: the side fights with this gun, 0 = as itself */
 void ad_extra_auto(void);                       /* the game's automation, at the map loop's next pass */
+void ad_extra_map_start(void);                  /* a map begins */
 void ad_extra_map(void);                        /* a pass of the map loop */
 #define AD_WORD_GLYPH 30000                     /* unused 16x16 glyphs of the translated image, two per word of ad_words.h */
 #define AD_WORDS      6

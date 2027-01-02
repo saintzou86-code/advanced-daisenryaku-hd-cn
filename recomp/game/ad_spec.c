@@ -733,8 +733,8 @@ static int ad_instruction_hook(uint32_t pc)
         return 0;
     /* Rules of the port (ad_extra.c, docs/notes/controls.md) */
     case 0x00A8A0u: case 0x00E700u: case 0x008AD2u:
-    case 0x00AB12u: case 0x00ABB8u: case 0x00C6ACu: case 0x00C718u: case 0x00C8E2u: case 0x00C9C2u: case 0x00C9E0u:
-    case 0x008A7Au: case 0x008A84u: case 0x00EA12u: case 0x011782u:
+    case 0x00AB12u: case 0x00ABB8u: case 0x00C6ACu: case 0x00C718u: case 0x00C8E2u:
+    case 0x008A84u: case 0x011782u:
     case 0x006088u: case 0x0060EAu: case 0x00A7E8u: case 0x00A7FCu: case 0x00B616u: case 0x01051Eu: case 0x0105FCu: case 0x010964u:
     case 0x00F73Au: case 0x00F75Au: case 0x010502u: case 0x00B712u:
     case 0x0093FCu: case 0x008674u: case 0x0125EEu: case 0x006988u: case 0x00FA14u:

@@ -524,7 +524,7 @@ static const struct { const char *label; const char *(*value)(void); void (*step
     { "步兵配反坦克炮", v_gun, d_gun, NULL },
     { "进化后保留经验", v_evolve, d_evolve, NULL },
     { "自走炮移动后攻击", v_mobile, d_mobile, NULL },
-    { "侦察单位分段移动", v_scout, d_scout, NULL },
+    { "装甲车分段移动", v_scout, d_scout, NULL },
     { "战役过关奖励", v_reward, d_reward, NULL },
     { "飞机不阻挡地面部队", v_airzoc, d_airzoc, NULL },
 };

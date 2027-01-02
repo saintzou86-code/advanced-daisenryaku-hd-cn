@@ -134,15 +134,15 @@ Checked with `tools/test_extras.py`, `tools/test_hangar.py`, `tools/test_scouts.
   stays. The initiative of an attack after moving is at most 1, that of the German infantry of 1939 (634), for them and
   for the near weapons of classes 21-23 and 25. Without moving and when attacked they keep their values. Weapons of range 2 and more stay refused after moving (`$00D436`), so
   21-23 have only those near weapons. Class 19 could always attack and is unchanged. The computer does not use it.
-- **Scouts move in several steps** (`scouts_move_on`, default off), `tools/test_scouts.py`: armoured cars (class 13) and aircraft whose
-  scouting value (type `+$12`, high four bits) is 5 or more (23 types: 84-90, 109-114, ...; the game has no class of reconnaissance aircraft).
+- **Armoured cars move in several steps** (`scouts_move_on`, default off), `tools/test_scouts.py`: class 13, 19 types. Aircraft do not: the game has no
+  class of reconnaissance aircraft, and those that see far are heavy fighters and torpedo bombers. Nor does the computer.
   - "Wait" after a move (`$00C6AC`) with movement and fuel left does not mark the unit as done (`$00C718`): it can be chosen again, also after
-    others have moved. Any other command ends its turn. `+$17` of the record, free for these types, is the movement spent; the range (`$00AB12`), the
+    others have moved. Any other command ends its turn. `+$17` of the record, free for this class, is the movement spent; the range (`$00AB12`), the
     march (`$011782`) and the panel (`$00C8E2`) subtract it. Cleared at the end of the turn (`$008A84`) and at a map change.
   - **Zone of control:** the game frees the start hex of a move (`$01940A`), so a second move would slip through a front. A move that ends
     in a zone (bits 3, 7 of `$FF7000`) ends the turn.
-  - **Fuel** is the cost of the way. The least fuel of an aircraft in one turn (half the movement) is counted once, for all steps together: when it is
-    done (`$00C9C2`, `$00C9E0`) or at the end of the turn (`$008A7A`, not on an airfield).
+  - **Fuel** is the cost of the way.
+  - `+$17` of the computer's records is cleared when a map begins (`ad_extra_map_start`): the loader `$006758` fills all the others.
   - Bit 6 is set after the first step and supply, arms, evolution and refit leave its menu: none of them is possible after a move in the game.
 - **Anti-tank guns of infantry** (`infantry_guns`, default off), `tools/test_guns.py`: infantry buys a towed anti-tank
   gun (class 29, developed, of its nation) where the hex produces ground units, row "配炮"; as with a vehicle, buying does not end its turn. Another

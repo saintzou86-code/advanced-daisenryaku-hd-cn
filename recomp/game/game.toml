@@ -358,29 +358,9 @@ kind = "game_hook"
 addr = 0x00C8E2
 kind = "game_hook"
 
-# least fuel of an aircraft
-[[widescreen_site]]
-addr = 0x00C9C2
-kind = "game_hook"
-
-# the same, D5 = least fuel
-[[widescreen_site]]
-addr = 0x00C9E0
-kind = "game_hook"
-
-# end of the turn: D6 = fuel of an aircraft that has not acted
-[[widescreen_site]]
-addr = 0x008A7A
-kind = "game_hook"
-
 # end of the turn, every unit A6
 [[widescreen_site]]
 addr = 0x008A84
-kind = "game_hook"
-
-# merger: D5 = least fuel of the partner
-[[widescreen_site]]
-addr = 0x00EA12
 kind = "game_hook"
 
 # range of a march, D6 = speed
